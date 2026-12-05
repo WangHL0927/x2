@@ -6,7 +6,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [快速开始](../README.md#快速开始本机) | 本机启动 server 和 console |
+| [本机试用](../README.md#本机试用) | 本机以开发模式启动 server 和 console |
 | [部署](../deploy/README.md) | 单机部署、升级、备份与恢复 |
 | [客户端接入](../clients/README.md) | Claude Code 与 Codex 的 hook 安装和自动检查规则 |
 | [API 参考](03-api.md) | HTTP 接口、MCP 工具、鉴权与审核 |
