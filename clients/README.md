@@ -4,6 +4,10 @@
 
 让 agent 自己完成接入（配置 MCP 并运行安装器），见 [AGENT_SETUP.md](AGENT_SETUP.md)。
 
+## 使用须知
+
+在交互会话中，你说了确认、纠正等信号，或累计若干轮后，agent 会在你下一条消息时检查有没有值得记住的内容。这段检查指令对你不可见。agent 只提交符合入库标准的草稿，服务端还会审核。自动入库不会上传完整对话：提交的是草稿和必要的来源信息，检查时也会对读过或查询命中的页面提交有把握的反馈。
+
 ## 安装
 
 先在使用的宿主中将 X2 配置为可连接的 MCP server。草稿通过宿主现有的 MCP 连接提交。
@@ -15,8 +19,6 @@ node clients/install.mjs --project /path/to/project --dry-run
 node clients/install.mjs --project /path/to/project
 node clients/install.mjs --global
 node clients/install.mjs --global --host codex --dry-run
-node clients/install.mjs --project /path/to/project --uninstall
-node clients/install.mjs --global --uninstall
 node --test clients/*.test.mjs
 ```
 
@@ -27,6 +29,20 @@ node --test clients/*.test.mjs
 项目安装更新根目录的 `CLAUDE.md`、`AGENTS.md`、`.claude/settings.json` 和 `.codex/hooks.json`，并写入 `.claude/x2-intake/trigger.mjs` 和 `.codex/x2-intake/trigger.mjs`。全局安装将 `x2-intake/trigger.mjs` 写入 Claude 的 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）和 Codex 的 `CODEX_HOME`（默认 `~/.codex`）。重装和卸载按本次安装的脚本路径识别 hook 条目，路由和脚本仍使用各文件内的 X2 标记。干跑仅显示变更路径。安装后的 Codex hooks 由宿主信任流程启用。`--mcp-server` 指定宿主里 X2 的 MCP 配置名（默认 `x2`），Stop 用它识别会话里的 `query` 和 `read`，Claude Code 的 PostToolUse 用它匹配 `submit`。
 
 从旧版升级时，手工删除 `~/.claude/skills/x2-intake` 和 `~/.agents/skills/x2-intake`（项目安装对应 `.claude/skills/x2-intake` 和 `.agents/skills/x2-intake`）。
+
+## 卸载
+
+1. 在仓库根目录运行安装器卸载对应安装；可用 `--host claude|codex|all` 选择宿主，项目安装与全局安装分别执行：
+
+   ```sh
+   node clients/install.mjs --project /path/to/project --uninstall
+   node clients/install.mjs --global --uninstall
+   ```
+
+2. 移除宿主里的 X2 MCP 配置：Claude Code 运行 `claude mcp remove x2 --scope user`；Codex 从 `${CODEX_HOME:-$HOME/.codex}/config.toml` 删除 `[mcp_servers.x2]` 配置及其子表。
+3. 从设置它的宿主启动环境和 shell 启动文件中移除 `X2_API_KEY`，并重启宿主。
+4. 可选：在 console 的「Agent」中打开该 agent，在「访问密钥」吊销对应 key。吊销后使用该 key 的其他客户端也将无法连接。
+5. 如不再需要，可手工删除对应宿主配置目录下的 `x2-intake/state/` 状态目录。
 
 ## 自动检查
 

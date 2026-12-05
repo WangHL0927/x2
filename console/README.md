@@ -4,14 +4,7 @@ X2 的 Web console：浏览和检索记忆、查看来源、审核草稿，管�
 
 ## 开发
 
-需要 Node 26。先按 [server/README.md](../server/README.md) 复制并填写 `server/.env` 后以 `npm start` 启动 server，开发代理（`config/proxy.ts`）把 `/v1` 转发到 `http://127.0.0.1:18787`。
-
-```sh
-npm ci
-npm run dev
-```
-
-用 `npm run user:create` 创建的用户名和密码登录。登录页目前不显示租户输入，登录 `default` 租户。
+本机启动步骤见[根 README 的本机试用](../README.md#本机试用)。开发代理（`config/proxy.ts`）把 `/v1` 转发到 `http://127.0.0.1:18787`。登录页目前不显示租户输入，登录 `default` 租户。
 
 ## 命令
 

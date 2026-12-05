@@ -12,6 +12,7 @@
 ## 准备
 
 - 主机：Node 26、nginx（模板的 `http2 on` 需要 1.25.1 或更新版本）、certbot、OpenSSL、flock、git（通过 Git 安装时需要）。
+- Node 26 按 [Node.js 官方下载说明](https://nodejs.org/en/download)安装；发行版自带的版本通常较旧，安装后用 `node -v` 确认。
 - 数据库：单独建库和账号，只给这个库的权限，白名单只放主机的内网地址。
 - 域名指向主机，证书用 certbot 申请。
 - OpenAI 兼容模型服务的接口地址和密钥。启动后在 console 的「设置 › 模型供应商」添加供应商并设置向量模型；向量模型须接受 `dimensions: 1024` 并返回 1024 维向量，内置 Agent 依赖工具调用，对话依赖流式输出；审核员、整理员、对话助手的模型在各自 Agent 详情页设置。缺少审核或向量配置时，需要模型的草稿留在待审并退避重试，错误分别为 `ai_not_configured` 或 `embedding_not_configured`。
@@ -21,7 +22,7 @@
 ```sh
 # 主机上
 sudo useradd --system --home /opt/x2 --shell /usr/sbin/nologin x2
-sudo git clone <repo> /opt/x2 && sudo chown -R x2:x2 /opt/x2
+sudo git clone https://github.com/WangHL0927/x2.git /opt/x2 && sudo chown -R x2:x2 /opt/x2
 sudo -u x2 git -C /opt/x2 rev-parse HEAD | sudo tee /opt/x2/REVISION > /dev/null
 cd /opt/x2/server && sudo -u x2 npm ci --omit=dev   # 含原生模块 @node-rs/jieba，必须在目标平台安装
 
@@ -32,7 +33,7 @@ sudo sh ../deploy/ensure-secret-key.sh   # 然后填入数据库等实际配置
 
 部署脚本在配置文件缺少 `X2_SECRET_KEY` 时自动生成 32 字节随机数，按 base64 写入。已有配置绝不覆盖。请把主密钥和数据库备份一起妥善保管。恢复供应商密钥时需要当时使用的主密钥。
 
-console 在开发机上构建，然后把 `console/dist` 同步到主机的 `/opt/x2/console/dist`，构建对小内存主机不友好；同步时使用对 `/opt/x2` 有写权限的身份（如 root）：
+console 构建二选一：在服务器的仓库根目录运行 `cd console && npm ci && npm run build`；或在开发机上构建，再把 `console/dist` 同步到主机的 `/opt/x2/console/dist`。同步时使用对 `/opt/x2` 有写权限的身份（如 root）：
 
 ```sh
 cd console && npm ci && npm run build
@@ -57,12 +58,21 @@ sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run key:create -- --agen
 
 systemd 单元使用 `/usr/bin/node`，确认它是 Node 26，否则修改单元里的路径。
 
+首次申请证书时，先将下面的最小 HTTP 站点保存为 `/etc/nginx/conf.d/x2.conf`，把 `x2.example.com` 替换为你的域名：
+
+```nginx
+server {
+  listen 80;
+  server_name x2.example.com;
+  location /.well-known/acme-challenge/ { root /var/www/certbot; }
+}
+```
+
 ```sh
 sudo install -m 0644 /opt/x2/deploy/x2.service /etc/systemd/system/x2.service
 sudo systemctl daemon-reload && sudo systemctl enable --now x2
-# 首次申请证书：先配置并启用只含 HTTP 的站点，验证路径使用 /var/www/certbot
+# 首次申请证书：启用上面的 HTTP 站点
 sudo install -d /var/www/certbot
-# 将站点配置为监听 80、设置域名，并将 /.well-known/acme-challenge/ 的 root 设为 /var/www/certbot
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot certonly --webroot -w /var/www/certbot -d <domain>
 # 取得证书后，先在完整模板中替换域名和证书路径，再安装
@@ -74,7 +84,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 - `systemctl status x2` 为 active，`journalctl -u x2` 中有 `Server listening`。
 - 浏览器打开 `https://<domain>/`，能用账号登录 console，并在页头通知中心查看需要处理的通知。
-- 先完成模型配置；客户端按 [clients](../clients/README.md) 安装后提交一条草稿，在 console 的「记忆 › 草稿」选择「全部」查看状态。
+- 先完成模型配置；按[客户端接入步骤](../clients/AGENT_SETUP.md)配置并检查连接，也可用 [README 接入 agent](../README.md#接入-agent) 里的那句话让 agent 自己接入。然后按 [README 的验证步骤](../README.md#验证)检查草稿提交。
 
 ## 升级
 

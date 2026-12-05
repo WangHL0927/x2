@@ -27,12 +27,12 @@ X2 是自部署的 agent 共享记忆服务。各目录：
 
 ## 硬约束
 
-- 测试按 [测试规范](docs/05-testing.md)：只测系统边界、断言结果；测什么由设计确定，不自行扩展。
+- 测试按 [测试规范](docs/05-testing.md)：只测系统边界、断言结果；测什么由设计确定，不自行扩展。外部贡献先开 issue 讨论范围，测试清单在 issue 里商定。
 - 结构变更用新增迁移；已发布的迁移文件不改。
 - 对外契约（HTTP、MCP、环境变量、安装方式）的变化写进 `CHANGELOG.md`。
 - 文档只写现状，不写人名、对话原话和修订过程。决策被取代时直接改写决策文档。
 - 不提交凭据、`.env`、数据库备份。
-- 提交前在改动涉及的目录运行检查：server `npm run lint && npm test`，console `npm run lint && npm test && npm run build`，clients `node --test`。
+- 提交前在改动涉及的目录运行检查：server `npm run lint && npm test`，console `npm run lint && npm test && npm run build`，clients `node --test`。server 测试需要先启动本机测试库，见 [server/README.md#测试](server/README.md#测试)。
 
 ## 文档维护
 

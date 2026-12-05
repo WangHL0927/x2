@@ -51,7 +51,9 @@ npm run dev
 
 在「设置 › 模型供应商」添加 OpenAI 兼容服务并设置向量模型，再在「Agent」里为审核员、整理员和对话助手选择模型。要求：向量模型接受 `dimensions: 1024` 并返回 1024 维向量；内置 agent 依赖工具调用，对话依赖流式输出。
 
-**4. 接入 agent**（另开终端，从仓库根目录开始）
+### 接入 agent
+
+另开终端，从仓库根目录开始。每接入一个 agent（如笔记本上的 Claude Code、台式机上的 Codex），分别创建 agent 身份并签发 key。`--manager` 填你的用户名；`--grant user:<你>:write --default-space user:<你>` 授予个人空间写权限并将其设为默认空间。
 
 ```sh
 cd server
@@ -60,13 +62,13 @@ npm run agent:create -- --name claude-code --manager alice \
 npm run key:create -- --agent claude-code --name laptop   # key 只输出一次
 ```
 
-在宿主的启动环境中设置 `X2_API_KEY` 为这个 key，然后把下面这句话发给 Claude Code 或 Codex，它会按[接入步骤](clients/AGENT_SETUP.md)配置 MCP 并安装 hook：
+按[接入步骤](clients/AGENT_SETUP.md#0-准备)在宿主的启动环境中设置 `X2_API_KEY`，然后把下面这句话发给 Claude Code 或 Codex，它会配置 MCP 并安装 hook。本机试用时将服务地址填为 `http://127.0.0.1:18787`；正式部署时填你的域名，如 `https://x2.example.com`。
 
 ```text
-克隆 https://github.com/WangHL0927/x2 ，按其中 clients/AGENT_SETUP.md 为我接入 X2，服务地址是 http://127.0.0.1:18787。
+克隆 https://github.com/WangHL0927/x2 ，按其中 clients/AGENT_SETUP.md 为我接入 X2，服务地址是 <你的服务地址>。
 ```
 
-**5. 验证**
+### 验证
 
 新开一个 agent 会话，说一句带信号词的约定，例如“记住：这个项目的测试只连本机数据库”，等 agent 回复后再发一条消息（检查在下一条消息时进行）。到 console 的「记忆 › 草稿」选择「全部」，能看到这条草稿及其审核结果。
 

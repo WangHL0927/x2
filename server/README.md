@@ -4,16 +4,7 @@
 
 ## 运行
 
-```sh
-npm ci
-cp .env.example .env
-${EDITOR:-vi} .env                         # 填写数据库连接等配置
-npm run migrate
-npm run user:create -- --name <用户名>     # 从标准输入读密码，至少 12 个字符
-npm start
-```
-
-默认监听 `127.0.0.1:18787`，可用 `HOST`、`PORT` 修改。本机配合 console 开发代理时，复制 `.env.example` 为 `.env` 并填写后运行 `npm start`。`npm start` 会加载本地未跟踪的 `.env`（如存在），可用变量见 [.env.example](.env.example)。
+本机启动步骤见[根 README 的本机试用](../README.md#本机试用)。默认监听 `127.0.0.1:18787`，可用 `HOST`、`PORT` 修改。`npm start` 会加载本地未跟踪的 `.env`（如存在），可用变量见 [.env.example](.env.example)。
 
 ## 命令
 
