@@ -1,6 +1,6 @@
 # X2 server
 
-提供 HTTP API（`/v1`）、MCP 端点（`/mcp`）、后台审核、记忆维护和流式对话。Node 26 直接运行 TypeScript（原生类型剥离），不需要构建步骤。接口说明见 [docs/03-api.md](../docs/03-api.md)。
+提供 HTTP API（`/v1`）、MCP 端点（`/mcp`）、后台审核、记忆维护和流式对话。本文介绍启动、数据库迁移和测试；接口见 [API 参考](../docs/03-api.md)。
 
 ## 运行
 
@@ -24,17 +24,15 @@
 
 `migrations/` 下的文件按文件名顺序执行。已执行的文件名登记在 `schema_migrations` 表中，`npm run migrate` 跳过已登记的文件。结构变更只追加新迁移。
 
-0.1.0 从空库开始安装。
-
 空库需先由有权限的角色安装 TimescaleDB 和 pgvector 扩展到 `public`，或用有权安装扩展的角色执行迁移。迁移等待单个锁最多 5 秒，失败后可以重跑。
 
-基线创建三个日志流和两个指标流。设计见[基础设施与观测](../docs/decisions/09-infra-and-observability.md)。
+## 日志保留
 
-日志和指标保留期在 [.env.example](.env.example) 中按流设置，`0` 表示永久保留。访问日志至少保留 7 天，页面指标至少保留 30 天。指标任务每小时为上个 UTC 日写健康快照并清理过期分块。运行日志通过 `journalctl -u x2` 查看。
+日志和指标保留期在 [.env.example](.env.example) 中按流设置，`0` 表示永久保留。访问日志至少保留 7 天，页面指标至少保留 30 天。指标任务每小时为上个 UTC 日写健康快照并清理过期分块。
 
 ## 测试
 
-测试库使用 PostgreSQL 18 和 TimescaleDB 2.24.0，使用 Apache 许可启动。测试在数据库里建临时 schema，只允许连接 `127.0.0.1:54319` 上名为 `x2` 的库。用户名或密码与以下示例不同时，用 `DATABASE_URL` 覆盖。
+测试库使用 PostgreSQL 18 和 TimescaleDB 2.24.0，使用 Apache 许可启动：测试库只启用 Apache 许可的 TimescaleDB 功能，与部署要求一致。测试在数据库里建临时 schema，只允许连接 `127.0.0.1:54319` 上名为 `x2` 的库。用户名或密码与以下示例不同时，用 `DATABASE_URL` 覆盖。
 
 ```sh
 docker run -d --name x2-tsdb-test -p 127.0.0.1:54319:5432 \
@@ -46,20 +44,4 @@ npm test
 
 ## 运行时提示词
 
-`prompts/` 下的文件在运行时加载：
-
-- `intake-procedure.md`：通过 MCP `intake_standard` 提供的草稿提交流程。
-- `intake.md`：入库标准，供 MCP `intake_standard` 和服务端审核共用。
-- `review.md`：审核草稿。
-- `revise.md`：修订草稿。
-- `merge.md`：合并正文。
-- `consolidate.md`：整理多页。
-- `correct.md`：修正单页。
-- `agent.md`：对话助手。
-- `agent-compact.md`：压缩对话历史。
-- `agent-title.md`：生成对话标题。
-- `delete-coverage-extract.md`：提取删除审核的待核对事实。
-- `delete-coverage-check.md`：检查删除后的事实覆盖。
-- `tag.md`：生成标签。
-
-提示词版本见 [入库与审核](../docs/decisions/03-intake-and-review.md)。
+`prompts/` 中的入库标准、提交流程及内置 agent 提示词在运行时加载。`intake.md` 供提交方与审核共用，`intake-procedure.md` 由 MCP 的 `intake_standard` 提供；其余文件及用途见目录。版本规则见[入库与审核](../docs/decisions/03-intake-and-review.md)。

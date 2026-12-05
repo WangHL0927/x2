@@ -1,11 +1,11 @@
 # 给 agent 的接入步骤
 
-本文写给 Claude Code 或 Codex，下文统称宿主。用户把 README「本机试用」里的[接入 agent](../README.md#接入-agent)那句话发给你后，按下面的步骤在用户本机完成接入。
+本文写给 Claude Code 或 Codex，下文统称宿主。用户把 README [接入 agent](../README.md#接入-agent) 里那句话发给宿主后，按下面的步骤在用户本机完成接入。
 
 ## 0. 准备
 
 - 准备两项信息：X2 服务地址（如 `https://x2.example.com`）和一把 API key。从用户那句话里取服务地址。
-- 每接入一个 agent（如笔记本上的 Claude Code、台式机上的 Codex），让用户分别创建 agent 身份并签发 key。agent 身份是为接入的 agent 建的账号，key 绑在这个账号上。步骤见 [README 的接入步骤](../README.md#接入-agent)。`--manager` 填用户自己的用户名，`--grant user:<你>:write --default-space user:<你>` 授予个人空间写权限并将其设为默认空间。
+- 每接入一个 agent（如笔记本上的 Claude Code、台式机上的 Codex），让用户分别创建 agent 身份并签发 key。agent 身份是为接入的 agent 建的账号，key 绑在这个账号上。步骤见 [README 的接入步骤](../README.md#接入-agent)。`--manager` 填用户自己的用户名，`--grant user:<用户名>:write --default-space user:<用户名>` 授予个人空间写权限并将其设为默认空间。
 - API key 是秘密值，由用户自行设置，不要让用户在对话中提供或回显 key。
   - 从终端启动宿主时（macOS、Linux 相同），让用户在启动它的 shell 中导出 `X2_API_KEY`，需要长期保留就写进 shell 启动文件（如 `~/.zshrc`、`~/.bashrc`）。
   - 从图形界面启动的宿主可能读不到 shell 启动文件里的变量，需要在宿主实际的启动环境中设置。设完重启宿主，再按第 3 步检查 MCP 连接，不要回显 key。
@@ -13,7 +13,7 @@
 
 ## 1. 配置 MCP
 
-配置 MCP，让宿主运行时从环境变量 `X2_API_KEY` 读取 key。MCP 是 agent 调用外部工具的协议。下面的 `<URL>` 是服务地址。
+配置 MCP，让宿主运行时从环境变量 `X2_API_KEY` 读取 key。下面的 `<URL>` 是服务地址。
 
 Claude Code（配置目录为 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`）。保留 header 的单引号，让 Claude Code 在运行时展开变量。
 
