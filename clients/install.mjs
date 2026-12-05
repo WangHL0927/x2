@@ -6,13 +6,14 @@ import { parseArgs } from 'node:util';
 
 // The product name is provisional; installed names, markers and helper scripts follow it.
 const product = 'x2';
-const skillName = product + '-intake';
-const begin = `<!-- ${skillName}:start -->`;
-const end = `<!-- ${skillName}:end -->`;
+const intakeDirName = product + '-intake';
+const begin = `<!-- ${intakeDirName}:start -->`;
+const end = `<!-- ${intakeDirName}:end -->`;
 const routing = [
   begin,
   'When this conversation yields a user-confirmed decision or correction, a distinctive verified result,',
-  `or a reusable project convention, use the ${skillName} skill. Use current conversation evidence only`,
+  'or a reusable project convention, call the `intake_standard` tool of the x2 MCP server (once per session) and submit a draft as it instructs.',
+  'Use current conversation evidence only',
   'and skip retrieval for intake. If nothing qualifies, finish without a draft.',
   end
 ].join('\n');
@@ -27,7 +28,6 @@ const hookMarkers = {
   PreCompact: [compactMarker],
   PostToolUse: [submitMarker]
 };
-const skillMarker = `<!-- managed by the ${product} intake installer -->`;
 const helperMarker = `// Managed by the ${product} intake installer.`;
 
 async function read(path) {
@@ -95,7 +95,7 @@ function updateHooks(before, handlers, uninstall) {
 function managed(before, next, marker, uninstall) {
   if (before !== null && !before.includes(marker)) {
     if (uninstall) return before;
-    throw new Error(`A file in ${skillName} is already owned by another installation`);
+    throw new Error(`A file in ${intakeDirName} is already owned by another installation`);
   }
   return uninstall ? null : next;
 }
@@ -137,21 +137,15 @@ async function run() {
   const home = homedir();
   const claude = project ? join(project, '.claude') : resolve(process.env.CLAUDE_CONFIG_DIR || join(home, '.claude'));
   const codex = project ? join(project, '.codex') : resolve(process.env.CODEX_HOME || join(home, '.codex'));
-  const agents = join(project ?? home, '.agents');
   const hosts = [
     { name: 'claude', route: join(project ?? claude, 'CLAUDE.md'), settings: join(claude, 'settings.json'),
-      skill: join(claude, 'skills', skillName) },
+      intakeDir: join(claude, intakeDirName) },
     { name: 'codex', route: join(project ?? codex, 'AGENTS.md'), settings: join(codex, 'hooks.json'),
-      skill: join(agents, 'skills', skillName) }
+      intakeDir: join(codex, intakeDirName) }
   ].filter(({ name }) => values.host === 'all' || name === values.host);
 
-  let skill = null;
   let trigger = null;
   if (!values.uninstall) {
-    // The skill carries the same intake standard the server reviewer applies.
-    const intake = (await readFile(new URL('../server/prompts/intake.md', import.meta.url), 'utf8')).trim();
-    skill = (await readFile(new URL('./intake/SKILL.md', import.meta.url), 'utf8'))
-      .replaceAll('{{product}}', product).replace('{{intake}}', () => intake);
     trigger = await readFile(new URL('./intake/trigger.mjs', import.meta.url), 'utf8');
   }
 
@@ -170,7 +164,7 @@ async function run() {
   }
   for (const host of hosts) {
     const isClaude = host.name === 'claude';
-    const triggerPath = join(host.skill, 'trigger.mjs');
+    const triggerPath = join(host.intakeDir, 'trigger.mjs');
     const commandHook = (script, statusMessage) => {
       const args = [script, host.name];
       if (script === triggerPath && values['mcp-server'] !== product) args.push(values['mcp-server']);
@@ -189,7 +183,6 @@ async function run() {
     };
     if (!values['no-route']) await plan(host.route, before => route(before, values.uninstall));
     await plan(host.settings, before => updateHooks(before, handlers, values.uninstall));
-    await plan(join(host.skill, 'SKILL.md'), before => managed(before, skill, skillMarker, values.uninstall));
     await plan(triggerPath, before => managed(before, trigger, helperMarker, values.uninstall));
   }
 
@@ -200,9 +193,9 @@ async function run() {
     else await write(target, after);
   }
   if (values.uninstall && !values['dry-run']) {
-    for (const { skill } of hosts) {
-      if (![...changes.values()].some(({ path, after }) => dirname(path) === skill && after === null)) continue;
-      await rmdir(skill).catch(error => {
+    for (const { intakeDir } of hosts) {
+      if (![...changes.values()].some(({ path, after }) => dirname(path) === intakeDir && after === null)) continue;
+      await rmdir(intakeDir).catch(error => {
         if (!['ENOENT', 'ENOTEMPTY'].includes(error.code)) throw error;
       });
     }

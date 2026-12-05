@@ -31,7 +31,8 @@ test('project install updates in place, retains existing content, and removes on
   const claudeInstructions = join(project, 'CLAUDE.md');
   const settings = join(project, '.claude', 'settings.json');
   const codexHooks = join(project, '.codex', 'hooks.json');
-  const skillFile = join(project, '.agents', 'skills', 'x2-intake', 'SKILL.md');
+  const claudeTrigger = join(project, '.claude', 'x2-intake', 'trigger.mjs');
+  const codexTrigger = join(project, '.codex', 'x2-intake', 'trigger.mjs');
   await mkdir(join(project, '.claude'));
   const originalSettings = JSON.stringify(existing, null, 2) + '\n';
   await writeFile(settings, originalSettings);
@@ -42,10 +43,7 @@ test('project install updates in place, retains existing content, and removes on
   assert.equal(await readFile(agents, 'utf8'), markdown);
 
   install(args);
-  const files = [agents, claudeInstructions, settings, codexHooks, skillFile,
-    join(project, '.claude', 'skills', 'x2-intake', 'SKILL.md'),
-    join(project, '.agents', 'skills', 'x2-intake', 'trigger.mjs'),
-    join(project, '.claude', 'skills', 'x2-intake', 'trigger.mjs')];
+  const files = [agents, claudeInstructions, settings, codexHooks, claudeTrigger, codexTrigger];
   const installedFiles = await Promise.all(files.map(path => readFile(path, 'utf8')));
   install(args);
   assert.deepEqual(await Promise.all(files.map(path => readFile(path, 'utf8'))), installedFiles);
@@ -56,15 +54,16 @@ test('project install updates in place, retains existing content, and removes on
   await writeFile(join(project, 'orca'), '#!/bin/sh\nprintf \'%s\\n\' \'{"result":{"automations":[]}}\'\n', { mode: 0o700 });
   const env = { ...process.env, PATH: project, CLAUDE_CONFIG_DIR: join(project, 'claude-state'), CODEX_HOME: join(project, 'codex-state'),
     X2_INTAKE_TRIGGER: '', X2_INTAKE_EVERY_TURNS: '6' };
-  for (const [config, stateHome] of [
-    [claude, env.CLAUDE_CONFIG_DIR], [codex, env.CODEX_HOME]
+  for (const [config, stateHome, triggerPath] of [
+    [claude, env.CLAUDE_CONFIG_DIR, claudeTrigger], [codex, env.CODEX_HOME, codexTrigger]
   ]) {
     assert.equal(config.hooks.Stop.at(-1).hooks.length, 1);
     const [stop] = config.hooks.Stop.at(-1).hooks;
     assert.equal(stop.type, 'command');
     assert.equal(stop.timeout, 2);
     assert.equal(stop.async, undefined);
-    assert.match([stop.command, ...(stop.args ?? [])].join(' '), /trigger\.mjs/);
+    if (config === claude) assert.equal(stop.args[0], triggerPath);
+    else assert.ok(stop.command.includes(triggerPath.replaceAll("'", "'\"'\"'")));
     const event = {
       hook_event_name: 'UserPromptSubmit', session_id: 'test-session', turn_id: 'codex-turn', prompt_id: 'claude-turn',
       prompt: '就这样确认'
@@ -91,13 +90,8 @@ test('project install updates in place, retains existing content, and removes on
     }
   }
 
-  const intake = (await readFile(new URL('../server/prompts/intake.md', import.meta.url), 'utf8'))
-    .replace(/\r\n?/g, '\n').trim();
-  for (const installed of [await readFile(skillFile, 'utf8'),
-    await readFile(join(project, '.claude', 'skills', 'x2-intake', 'SKILL.md'), 'utf8')]) {
-    assert.match(installed, /`proposed.kind`, `proposed.title`, `proposed.body`, and `proposed.tags`/);
-    assert.equal(installed.includes(intake.trim()), true);
-  }
+  await assert.rejects(readdir(join(project, '.claude', 'skills')), { code: 'ENOENT' });
+  await assert.rejects(readdir(join(project, '.agents', 'skills')), { code: 'ENOENT' });
 
   install([...args, '--mcp-server', 'new-x2']);
   const renamed = JSON.parse(await readFile(settings, 'utf8')).hooks;
@@ -111,9 +105,8 @@ test('project install updates in place, retains existing content, and removes on
   install([...args, '--uninstall']);
   assert.deepEqual(JSON.parse(await readFile(settings, 'utf8')), existing);
   assert.equal(await readFile(agents, 'utf8'), markdown);
-  await assert.rejects(readFile(skillFile), { code: 'ENOENT' });
-  await assert.rejects(readFile(join(project, '.claude', 'skills', 'x2-intake', 'trigger.mjs')), { code: 'ENOENT' });
-  await assert.rejects(readFile(join(project, '.agents', 'skills', 'x2-intake', 'trigger.mjs')), { code: 'ENOENT' });
+  await assert.rejects(readFile(claudeTrigger), { code: 'ENOENT' });
+  await assert.rejects(readFile(codexTrigger), { code: 'ENOENT' });
   assert.equal(JSON.parse(await readFile(join(env.CODEX_HOME, 'x2-intake', 'state', 'test-session.json'), 'utf8'))
     .turnsSinceCheck, 0);
   await assert.rejects(readFile(join(project, 'CLAUDE.md')), { code: 'ENOENT' });
@@ -126,10 +119,12 @@ test('global installation uses the host-specific paths', async t => {
   install(['--global'], env);
   assert.match(await readFile(join(root, 'claude', 'CLAUDE.md'), 'utf8'), /x2-intake:start/);
   assert.match(await readFile(join(root, 'codex', 'AGENTS.md'), 'utf8'), /x2-intake:start/);
-  assert.match(await readFile(join(root, 'claude', 'CLAUDE.md'), 'utf8'), /use the x2-intake skill\./);
-  const skill = await readFile(join(root, '.agents', 'skills', 'x2-intake', 'SKILL.md'), 'utf8');
-  assert.match(skill, /^name: x2-intake$/m);
-  assert.doesNotMatch(skill, /\{\{|\$\{/);
+  assert.match(await readFile(join(root, 'claude', 'CLAUDE.md'), 'utf8'), /call the `intake_standard` tool/);
+  const trigger = await readFile(new URL('./intake/trigger.mjs', import.meta.url), 'utf8');
+  assert.equal(await readFile(join(env.CLAUDE_CONFIG_DIR, 'x2-intake', 'trigger.mjs'), 'utf8'), trigger);
+  assert.equal(await readFile(join(env.CODEX_HOME, 'x2-intake', 'trigger.mjs'), 'utf8'), trigger);
+  await assert.rejects(readdir(join(root, '.agents', 'skills')), { code: 'ENOENT' });
+  await assert.rejects(readdir(join(env.CLAUDE_CONFIG_DIR, 'skills')), { code: 'ENOENT' });
   install(['--global', '--uninstall'], env);
   await assert.rejects(readFile(join(root, 'claude', 'settings.json')), { code: 'ENOENT' });
 });

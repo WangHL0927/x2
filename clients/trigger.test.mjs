@@ -153,6 +153,7 @@ test('a signal triggers one Stop continuation, preserves the count on active Sto
   assert.equal((await f.state('signal')).turnsSinceCheck, 1);
   const continuation = JSON.parse(f.stop('signal'));
   assert.equal(continuation.decision, 'block');
+  assert.match(continuation.reason, /先调用 intake_standard/);
   const state = await f.state('signal');
   assert.equal(state.turnsSinceCheck, 0);
   assert.equal(state.signal, false);

@@ -463,8 +463,9 @@ test('the official MCP client receives unwrapped results and tool errors', async
       assert.equal(text.type, 'text');
       return JSON.parse(text.text) as T;
     }
-    // Clients without the intake skill read the same standard the reviewer applies.
-    assert.equal((await call<{ text: string }>('intake_standard', {})).text, intake);
+    const instructions = (await call<{ text: string }>('intake_standard', {})).text;
+    assert.match(instructions, /^# Submit a memory draft$/m);
+    assert.ok(instructions.endsWith(intake));
     const unknown = await client.callTool({ name: 'unknown_fixture_tool', arguments: {} });
     assert.equal(unknown.isError, true);
     assert.ok(Array.isArray(unknown.content) && unknown.content[0].type === 'text');

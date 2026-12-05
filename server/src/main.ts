@@ -4,7 +4,7 @@ import type { FastifyRequest } from 'fastify';
 import { accessRoutes, assertSameOrigin, authenticate, authenticateSession, modelRoutes, readSessionToken } from './access/index.ts';
 import type { Context, RouteDeps } from './access/index.ts';
 import { conversationRoutes } from './agent/index.ts';
-import { readIntake } from './ai/index.ts';
+import { readIntakeInstructions } from './ai/index.ts';
 import { catalogRoutes } from './catalog/index.ts';
 import { intakeRoutes, reviewBatch, reviewIntervalMs } from './intake/index.ts';
 import { handleMcp } from './mcp.ts';
@@ -104,7 +104,7 @@ if (import.meta.main) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error('PORT must be an integer between 0 and 65535');
   }
-  await readIntake();
+  await readIntakeInstructions();
   const pool = createPool();
   const db = database(pool);
   const server = buildServer(db, true);
