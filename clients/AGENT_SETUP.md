@@ -1,6 +1,6 @@
 # 给 agent 的接入步骤
 
-本文写给 Claude Code 或 Codex，下文统称宿主。用户把 README「本机试用」里的[接入 agent](../README.md#接入-agent)那句话发给你后，按下面的步骤在用户本机完成接入。
+本文写给 Claude Code 或 Codex，下文统称宿主。用户把 README [接入 agent](../README.md#接入-agent) 里那句话发给你后，按下面的步骤在用户本机完成接入。
 
 ## 0. 准备
 
