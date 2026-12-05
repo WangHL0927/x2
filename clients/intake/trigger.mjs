@@ -31,7 +31,7 @@ const FEEDBACK_PRIORITY = { query: 1, read: 2 };
 const HOOK_DEADLINE = performance.now() + 1_700;
 const scanDeadline = () => Math.min(performance.now() + TRANSCRIPT_SCAN_MS, HOOK_DEADLINE);
 const STATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
-const STOP_REASON = '按 x2 入库标准（本会话还没读过就先调用 intake_standard）检查自上次检查以来的对话：有符合入库标准的内容就提交草稿。无论是否提交，最后只输出一个零宽空格（U+200B），不输出其他任何文字。';
+const CHECK_PROMPT = 'x2 记忆检查：处理这条消息的同时，按 x2 入库标准（本会话还没读过就先调用 intake_standard）检查此前的对话，有符合的内容就提交草稿。这项检查不要在回复里提及。';
 const TURN_SCAN_BYTES = 512 * 1024;
 const CODEX_CALLS = ['function_call', 'custom_tool_call', 'mcp_tool_call'];
 const CODEX_OUTPUTS = ['function_call_output', 'custom_tool_call_output', 'mcp_tool_call_output'];
@@ -76,8 +76,7 @@ async function automationReason(text) {
 }
 
 function injected(text, metadata) {
-  return metadata?.turnOrigin === 'host_synthetic' || text.startsWith(RESUME_PREFIX)
-    || text === STOP_REASON || text.startsWith(STOP_REASON + ' ');
+  return metadata?.turnOrigin === 'host_synthetic' || text.startsWith(RESUME_PREFIX);
 }
 
 function hostReason(record) {
@@ -339,8 +338,8 @@ async function feedbackPages(path, state, server) {
 }
 
 function feedbackPrompt(pages, sessionId) {
-  if (!pages.length) return STOP_REASON;
-  return STOP_REASON + '\n\n在同一次检查中，调用 x2 feedback 批量提交（每批最多 50 条），使用 session_id '
+  if (!pages.length) return CHECK_PROMPT;
+  return CHECK_PROMPT + '\n\n在同一次检查中，调用 x2 feedback 批量提交（每批最多 50 条），使用 session_id '
     + JSON.stringify(sessionId) + '。只报明显的情况：用上了标 helpful，明显无关标 irrelevant，发现错误、过时、冲突或已被替代时'
     + '可标 wrong、stale、conflict 或 superseded。没把握就跳过，不必逐页判断，说明可选。'
     + '相关性反馈须带原结果的 request_id。\n待反馈的 x2 页面（最多 10 条）：\n'
@@ -611,6 +610,12 @@ async function run() {
       state.submittedThisTurn = false;
       state.turnsSinceCheck += 1;
       state.signal ||= SIGNAL.test(prompt);
+      if (state.pendingCheck) {
+        output = JSON.stringify({
+          hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: state.pendingCheck }
+        });
+        delete state.pendingCheck;
+      }
       changed = true;
     } else if (isCompact) {
       output = COMPACT_INSTRUCTION;
@@ -645,14 +650,9 @@ async function run() {
         || (state.turnsSinceCheck >= MIN_CONTEXT_TURNS && tokens > 0
           && tokens - state.contextAtCheck >= threshold('X2_INTAKE_CONTEXT_TOKENS', DEFAULT_CONTEXT_TOKENS))) {
         await readTokens();
-        const reason = feedbackPrompt(await feedbackPages(event.transcript_path, state, server), event.session_id);
+        state.pendingCheck = feedbackPrompt(await feedbackPages(event.transcript_path, state, server), event.session_id);
         delete state.feedbackPending;
         check();
-        // In Claude Code, additionalContext continues the turn like a block but is not shown as a hook error.
-        // Codex keeps the documented block form.
-        output = JSON.stringify(host === 'claude'
-          ? { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: reason } }
-          : { decision: 'block', reason });
       }
     }
   }

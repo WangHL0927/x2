@@ -37,12 +37,18 @@ async function fixture(t, host = 'claude', server = 'x2') {
     assert.equal(result.stderr, '');
     return result.stdout.trim();
   };
+  const stop = (id, fields = {}) => invoke(id, 'Stop', { stop_hook_active: false, ...fields });
+  const check = (id, fields, prompt = '请看这段实现') => {
+    assert.equal(stop(id, fields), '');
+    const { hookSpecificOutput } = JSON.parse(invoke(id, 'UserPromptSubmit', { prompt }));
+    assert.equal(hookSpecificOutput.hookEventName, 'UserPromptSubmit');
+    return hookSpecificOutput.additionalContext;
+  };
   return {
-    dir, env, orca, statePath, transcript, invoke,
+    dir, env, orca, statePath, transcript, invoke, stop, check,
     state: async id => JSON.parse(await readFile(statePath(id), 'utf8')),
     records: records => writeFile(transcript, records.map(record => JSON.stringify(record)).join('\n')),
     prompt: (id, prompt = '请看这段实现', fields = {}) => assert.equal(invoke(id, 'UserPromptSubmit', { prompt, ...fields }), ''),
-    stop: (id, fields = {}) => invoke(id, 'Stop', { stop_hook_active: false, ...fields }),
     compact: (id, fields = {}) => invoke(id, 'PreCompact', fields)
   };
 }
@@ -146,22 +152,23 @@ test('uses transcript metadata, skips resume injections and honors the global of
   assert.equal((await f.state('already-interactive')).turnsSinceCheck, 1);
 });
 
-test('a signal triggers one Stop continuation, preserves the count on active Stop and clears state on block', async t => {
+test('a signal queues one check for the next user prompt and active Stop preserves the count', async t => {
   const f = await fixture(t, 'codex');
   f.prompt('signal', 'Please REMEMBER this convention');
   assert.equal(f.stop('signal', { stop_hook_active: true }), '');
   assert.equal((await f.state('signal')).turnsSinceCheck, 1);
-  const continuation = JSON.parse(f.stop('signal'));
-  assert.equal(continuation.decision, 'block');
-  assert.match(continuation.reason, /先调用 intake_standard/);
+  assert.equal(f.stop('signal'), '');
   const state = await f.state('signal');
   assert.equal(state.turnsSinceCheck, 0);
   assert.equal(state.signal, false);
   assert.equal(state.lastCheckAt, new Date(state.lastCheckAt).toISOString());
-  f.prompt('signal', continuation.reason);
-  assert.equal(f.stop('signal', { stop_hook_active: true }), '');
-  assert.equal(f.stop('signal'), '');
+  f.prompt('signal', 'Task ID, host-only', { turnOrigin: 'host_synthetic' });
   assert.deepEqual(await f.state('signal'), state);
+  const { hookSpecificOutput } = JSON.parse(f.invoke('signal', 'UserPromptSubmit', { prompt: '下一轮' }));
+  assert.equal(hookSpecificOutput.hookEventName, 'UserPromptSubmit');
+  assert.match(hookSpecificOutput.additionalContext, /先调用 intake_standard/);
+  assert.equal((await f.state('signal')).turnsSinceCheck, 1);
+  f.prompt('signal', '再下一轮');
 });
 
 test('Stop applies the default six turns and accepts a positive integer override', async t => {
@@ -172,14 +179,14 @@ test('Stop applies the default six turns and accepts a positive integer override
     assert.equal(f.stop('turns'), '');
   }
   f.prompt('turns');
-  assert.equal(JSON.parse(f.stop('turns')).hookSpecificOutput.hookEventName, 'Stop');
+  f.check('turns');
   assert.equal(f.stop('turns'), '');
 
   f.env.X2_INTAKE_EVERY_TURNS = '2';
   f.prompt('override');
   assert.equal(f.stop('override'), '');
   f.prompt('override');
-  assert.equal(JSON.parse(f.stop('override')).hookSpecificOutput.hookEventName, 'Stop');
+  f.check('override');
 });
 
 test('Claude context trigger counts growth since the last check from the latest request', async t => {
@@ -196,14 +203,15 @@ test('Claude context trigger counts growth since the last check from the latest 
   assert.equal(f.stop('context', { transcript_path: f.transcript }), '');
   await f.records([user('第一条'), tokens(209_999)]);
   assert.equal(f.stop('context', { transcript_path: f.transcript }), '');
+  assert.equal((await f.state('context')).pendingCheck, undefined);
   await f.records([user('第一条'), tokens(210_000)]);
-  assert.equal(JSON.parse(f.stop('context', { transcript_path: f.transcript })).hookSpecificOutput.hookEventName, 'Stop');
+  f.check('context', { transcript_path: f.transcript });
   assert.equal((await f.state('context')).contextAtCheck, 210_000);
 
   f.env.X2_INTAKE_CONTEXT_TOKENS = '4000';
-  f.prompt('context');
   await f.records([user('第一条'), assistant({ input_tokens: 300_000 })]);
   assert.equal(f.stop('context', { transcript_path: f.transcript }), '');
+  assert.equal((await f.state('context')).pendingCheck, undefined);
   // After compaction the context shrinks; growth is measured from the smaller size.
   f.prompt('context');
   await f.records([user('第一条'), assistant({ input_tokens: 10_000 })]);
@@ -211,8 +219,9 @@ test('Claude context trigger counts growth since the last check from the latest 
   assert.equal((await f.state('context')).contextAtCheck, 10_000);
   await f.records([user('第一条'), assistant({ input_tokens: 13_999 })]);
   assert.equal(f.stop('context', { transcript_path: f.transcript }), '');
+  assert.equal((await f.state('context')).pendingCheck, undefined);
   await f.records([user('第一条'), assistant({ input_tokens: 14_000 })]);
-  assert.equal(JSON.parse(f.stop('context', { transcript_path: f.transcript })).hookSpecificOutput.hookEventName, 'Stop');
+  f.check('context', { transcript_path: f.transcript });
 });
 
 test('Codex recovers the first prompt and measures last request usage growth without adding cached input again', async t => {
@@ -233,8 +242,9 @@ test('Codex recovers the first prompt and measures last request usage growth wit
   assert.equal(f.stop('codex-context', { transcript_path: f.transcript }), '');
   await f.records([message('普通请求'), usage(199_998), { type: 'event_msg', payload: { type: 'token_count', info: null } }]);
   assert.equal(f.stop('codex-context', { transcript_path: f.transcript }), '');
+  assert.equal((await f.state('codex-context')).pendingCheck, undefined);
   await f.records([message('普通请求'), usage(199_999), { type: 'event_msg', payload: { type: 'token_count', info: null } }]);
-  assert.equal(JSON.parse(f.stop('codex-context', { transcript_path: f.transcript })).decision, 'block');
+  f.check('codex-context', { transcript_path: f.transcript });
   assert.equal(f.compact('codex-context'), '');
 });
 
@@ -274,6 +284,7 @@ test('Claude Stop skips the check when the same-turn submit call has a matching 
   const state = await f.state('submitted');
   assert.equal(state.turnsSinceCheck, 0);
   assert.equal(state.signal, false);
+  assert.equal(state.pendingCheck, undefined);
 });
 
 test('PostToolUse confirms submit only with a success receipt, even before the transcript shows the call', async t => {
@@ -290,7 +301,7 @@ test('PostToolUse confirms submit only with a success receipt, even before the t
   assert.equal((await f.state('noted')).submittedThisTurn, false);
 });
 
-test('Claude Stop prioritizes reads and limits hits from the configured server to 10 candidates', async t => {
+test('Claude injects prioritized reads and up to 10 candidates from the configured server', async t => {
   const f = await fixture(t, 'claude', 'memory');
   // Claude Code rollout shape with redacted tool_use, tool_result and MCP text payloads.
   const reply = (id, tool, input, result, is_error = false) => [
@@ -300,7 +311,7 @@ test('Claude Stop prioritizes reads and limits hits from the configured server t
       content: [{ type: 'text', text: JSON.stringify(result) }] }] } }
   ];
   const prompt = id => f.prompt(id, '记住这条');
-  const stop = id => JSON.parse(f.stop(id, { transcript_path: f.transcript })).hookSpecificOutput.additionalContext;
+  const nextCheck = () => f.check('feedback', { transcript_path: f.transcript }, '记住这条');
   const hit = { id: 'hit', rev: 3, title: '命中的页' };
   const hits = Array.from({ length: 20 }, (_, i) => ({ id: `hit-${i}`, rev: 1, title: `命中页 ${i}` }));
   const query = { request_id: 'q-1', hits: [
@@ -314,26 +325,23 @@ test('Claude Stop prioritizes reads and limits hits from the configured server t
     ...reply('toolu_other', 'elsewhere__read', { id: 'foreign' }, { ...page, id: 'foreign' }),
     ...reply('toolu_failed', 'memory__read', { id: 'failed' }, { ...page, id: 'failed' }, true)
   ]);
-  const check = stop('feedback');
+  const check = nextCheck();
+  assert.match(check, /session_id "feedback"/);
   assert.deepEqual(JSON.parse(check.split('\n').at(-1)), [
     { id: 'p1', title: '读过的版本', rev: 1, request_id: 'read-1' },
     ...[...hits.slice(-8), hit].map(item => ({ ...item, request_id: 'q-1' }))
   ]);
-  f.prompt('feedback', check);
-  assert.equal((await f.state('feedback')).turnsSinceCheck, 0);
-  prompt('feedback');
-  assert.doesNotMatch(stop('feedback'), /^\[/m);
+  assert.doesNotMatch(nextCheck(), /^\[/m);
 
-  prompt('feedback');
   const later = reply('toolu_later', 'memory__read', { id: 'p1', rev: 2 },
     { ...page, rev: 2, title: '后来读到的版本', request_id: 'read-2' });
   await appendFile(f.transcript, '\n' + later.map(row => JSON.stringify(row)).join('\n') + '\n');
-  assert.deepEqual(JSON.parse(stop('feedback').split('\n').at(-1)), [
+  assert.deepEqual(JSON.parse(nextCheck().split('\n').at(-1)), [
     { id: 'p1', title: '后来读到的版本', rev: 2, request_id: 'read-2' }
   ]);
 });
 
-test('Codex Stop includes pinned and regular search hits and excludes browse results from feedback', async t => {
+test('Codex injects pinned and regular search hits and excludes browse results from feedback', async t => {
   const f = await fixture(t, 'codex');
   const page = (id, title) => ({ id, title, rev: 1 });
   const pinned = page('pinned', '置顶页');
@@ -345,12 +353,12 @@ test('Codex Stop includes pinned and regular search hits and excludes browse res
     ...wrapped('search', 'text(await tools.mcp__x2__query({ q: "demo" }));',
       { request_id: 'q-search', pinned: [pinned], hits: [hit] })
   ]);
-  const { reason } = JSON.parse(f.stop('feedback', { transcript_path: f.transcript }));
-  const candidates = JSON.parse(reason.split('\n').at(-1));
+  const check = f.check('feedback', { transcript_path: f.transcript });
+  const candidates = JSON.parse(check.split('\n').at(-1));
   assert.deepEqual(new Set(candidates.map(({ id }) => id)), new Set([pinned.id, hit.id]));
 });
 
-test('Codex Stop includes page reads from paired transcript tool calls', async t => {
+test('Codex injects page reads from paired transcript tool calls', async t => {
   const f = await fixture(t, 'codex');
   f.prompt('feedback', 'Remember this');
   const result = { id: 'p1', request_id: 'r-1', rev: 2, title: '当前版本' };
@@ -362,9 +370,8 @@ test('Codex Stop includes page reads from paired transcript tool calls', async t
       { type: 'input_text', text: JSON.stringify(result) }
     ] } }
   ]);
-  const output = JSON.parse(f.stop('feedback', { transcript_path: f.transcript }));
-  assert.equal(output.decision, 'block');
-  assert.deepEqual(JSON.parse(output.reason.split('\n').at(-1)), [
+  const check = f.check('feedback', { transcript_path: f.transcript });
+  assert.deepEqual(JSON.parse(check.split('\n').at(-1)), [
     { id: 'p1', title: '当前版本', rev: 2, request_id: 'r-1' }
   ]);
   assert.equal(f.stop('feedback', { transcript_path: f.transcript, stop_hook_active: true }), '');
@@ -396,18 +403,15 @@ test('Codex exec recognizes submit and carries wrapped query and read results to
   rows.push(codexTurn('Remember the other detail'), ...wrapped('call_other',
     '// tools.mcp__memory__submit({})\ntext("tools.mcp__memory__submit({})");\nawait tools.mcp__elsewhere__submit({});', {}));
   await f.records(rows);
-  const output = JSON.parse(stop());
-  assert.equal(output.decision, 'block');
-  assert.deepEqual(JSON.parse(output.reason.split('\n').at(-1)), [
+  const check = f.check('exec', { transcript_path: f.transcript }, 'Remember one more detail');
+  assert.deepEqual(JSON.parse(check.split('\n').at(-1)), [
     { id: 'p1', title: '已读页', rev: 2, request_id: 'r-1' },
     { id: 'p2', title: '命中页', rev: 1, request_id: 'q-1' }
   ]);
-  f.prompt('exec', 'Remember one more detail');
   rows.push(codexTurn('Remember one more detail'));
   await f.records(rows);
-  const next = JSON.parse(stop());
-  assert.equal(next.decision, 'block');
-  assert.doesNotMatch(next.reason, /^\[/m);
+  const next = f.check('exec', { transcript_path: f.transcript });
+  assert.doesNotMatch(next, /^\[/m);
 });
 
 test('Codex exec recognizes complete same-block JSON and skips truncated and unattributable mixed results', async t => {
@@ -423,9 +427,8 @@ test('Codex exec recognizes complete same-block JSON and skips truncated and una
     ...wrapped('dynamic', `${input}\ntext(await tools[other]({}));`, read('dynamic-unattributed'))
   ]);
   f.prompt('same-block', 'Remember the result');
-  const stop = JSON.parse(f.stop('same-block', { transcript_path: f.transcript }));
-  assert.equal(stop.decision, 'block');
-  assert.deepEqual(JSON.parse(stop.reason.split('\n').at(-1)), [read('complete')]);
+  const check = f.check('same-block', { transcript_path: f.transcript });
+  assert.deepEqual(JSON.parse(check.split('\n').at(-1)), [read('complete')]);
 });
 
 test('Codex does not reset the turn count for an untaken submit branch or an unattributed or failed receipt', async t => {
@@ -444,28 +447,26 @@ test('Codex does not reset the turn count for an untaken submit branch or an una
   assert.equal((await f.state('submit-confirmation')).turnsSinceCheck, 1);
 });
 
-test('Codex Stop still continues after an unterminated 180 KB exec script', async t => {
+test('Codex still queues a check after an unterminated 180 KB exec script', async t => {
   const f = await fixture(t, 'codex');
   const input = '/*x'.repeat(60_000);
   await f.records([codexTurn('Remember this'), ...wrapped('malformed', input, { content: mcpContent(submitReceipt) })]);
   f.prompt('malformed', 'Remember this');
-  assert.equal(JSON.parse(f.stop('malformed', { transcript_path: f.transcript })).decision, 'block');
+  f.check('malformed', { transcript_path: f.transcript });
 });
 
 test('Stop resumes after an oversized transcript row and lists at most ten titles and IDs', async t => {
   const f = await fixture(t, 'codex');
   const prompt = () => f.prompt('oversized', 'Remember this');
-  const stop = () => JSON.parse(f.stop('oversized', { transcript_path: f.transcript })).reason;
+  const nextCheck = () => f.check('oversized', { transcript_path: f.transcript }, 'Remember this');
   const hits = Array.from({ length: 12 }, (_, n) => ({ id: 'p' + n, rev: 1, title: '第 ' + n + ' 页' }));
   const call = { type: 'response_item', payload: { type: 'function_call', name: 'mcp__x2__query', call_id: 'query' } };
   const output = { type: 'response_item', payload: { type: 'function_call_output', call_id: 'query',
     output: JSON.stringify({ request_id: 'query-id', hits }) } };
   prompt();
   await f.records([call, { type: 'attachment', data: 'x'.repeat(5 * 1024 * 1024) }, output]);
-  assert.doesNotMatch(stop(), /^\[/m);
-  prompt();
-  assert.deepEqual(JSON.parse(stop().split('\n').at(-1)),
+  assert.doesNotMatch(nextCheck(), /^\[/m);
+  assert.deepEqual(JSON.parse(nextCheck().split('\n').at(-1)),
     hits.slice(-10).map(page => ({ ...page, request_id: 'query-id' })));
-  prompt();
-  assert.doesNotMatch(stop(), /^\[/m);
+  assert.doesNotMatch(nextCheck(), /^\[/m);
 });

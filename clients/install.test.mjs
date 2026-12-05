@@ -31,14 +31,21 @@ test('project install updates in place, retains existing content, and removes on
   const claudeInstructions = join(project, 'CLAUDE.md');
   const settings = join(project, '.claude', 'settings.json');
   const codexHooks = join(project, '.codex', 'hooks.json');
+  const otherTrigger = '/other/x2-intake/trigger.mjs';
+  existing.hooks.Stop[0].hooks.push({ type: 'command', command: 'node', args: [otherTrigger, 'claude'] });
+  const existingCodex = { hooks: { Stop: [{ hooks: [
+    { type: 'command', command: `'node' '${otherTrigger}' 'codex'` }
+  ] }] } };
   const claudeTrigger = join(project, '.claude', 'x2-intake', 'trigger.mjs');
   const codexTrigger = join(project, '.codex', 'x2-intake', 'trigger.mjs');
   await mkdir(join(project, '.claude'));
+  await mkdir(join(project, '.codex'));
   const originalSettings = JSON.stringify(existing, null, 2) + '\n';
   await writeFile(settings, originalSettings);
+  await writeFile(codexHooks, JSON.stringify(existingCodex, null, 2) + '\n');
   await writeFile(agents, markdown);
   install([...args, '--dry-run']);
-  assert.deepEqual((await readdir(project)).sort(), ['.claude', 'AGENTS.md']);
+  assert.deepEqual((await readdir(project)).sort(), ['.claude', '.codex', 'AGENTS.md']);
   assert.equal(await readFile(settings, 'utf8'), originalSettings);
   assert.equal(await readFile(agents, 'utf8'), markdown);
 
@@ -51,12 +58,18 @@ test('project install updates in place, retains existing content, and removes on
   const codex = JSON.parse(await readFile(codexHooks, 'utf8'));
   assert.deepEqual(claude.permissions, existing.permissions);
   assert.deepEqual(claude.hooks.Stop[0], existing.hooks.Stop[0]);
+  assert.deepEqual(codex.hooks.Stop[0], existingCodex.hooks.Stop[0]);
   await writeFile(join(project, 'orca'), '#!/bin/sh\nprintf \'%s\\n\' \'{"result":{"automations":[]}}\'\n', { mode: 0o700 });
   const env = { ...process.env, PATH: project, CLAUDE_CONFIG_DIR: join(project, 'claude-state'), CODEX_HOME: join(project, 'codex-state'),
     X2_INTAKE_TRIGGER: '', X2_INTAKE_EVERY_TURNS: '6' };
   for (const [config, stateHome, triggerPath] of [
     [claude, env.CLAUDE_CONFIG_DIR, claudeTrigger], [codex, env.CODEX_HOME, codexTrigger]
   ]) {
+    for (const groups of Object.values(config.hooks)) {
+      for (const { hooks } of groups) {
+        for (const entry of hooks) assert.equal(Object.hasOwn(entry, 'statusMessage'), false);
+      }
+    }
     assert.equal(config.hooks.Stop.at(-1).hooks.length, 1);
     const [stop] = config.hooks.Stop.at(-1).hooks;
     assert.equal(stop.type, 'command');
@@ -80,9 +93,9 @@ test('project install updates in place, retains existing content, and removes on
     invoke(counter, event);
     const statePath = join(stateHome, 'x2-intake', 'state', 'test-session.json');
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).turnsSinceCheck, 1);
-    const continuation = JSON.parse(invoke(stop, { ...event, hook_event_name: 'Stop' }));
-    if (config === claude) assert.equal(continuation.hookSpecificOutput.hookEventName, 'Stop');
-    else assert.equal(continuation.decision, 'block');
+    assert.equal(invoke(stop, { ...event, hook_event_name: 'Stop' }), '');
+    const { hookSpecificOutput } = JSON.parse(invoke(counter, { ...event, prompt: '下一轮' }));
+    assert.equal(hookSpecificOutput.hookEventName, 'UserPromptSubmit');
     if (config === claude) {
       assert.ok(invoke(config.hooks.PreCompact[0].hooks[0], { ...event, hook_event_name: 'PreCompact' }));
     } else {
@@ -108,9 +121,9 @@ test('project install updates in place, retains existing content, and removes on
   await assert.rejects(readFile(claudeTrigger), { code: 'ENOENT' });
   await assert.rejects(readFile(codexTrigger), { code: 'ENOENT' });
   assert.equal(JSON.parse(await readFile(join(env.CODEX_HOME, 'x2-intake', 'state', 'test-session.json'), 'utf8'))
-    .turnsSinceCheck, 0);
+    .turnsSinceCheck, 1);
   await assert.rejects(readFile(join(project, 'CLAUDE.md')), { code: 'ENOENT' });
-  await assert.rejects(readFile(join(project, '.codex', 'hooks.json')), { code: 'ENOENT' });
+  assert.deepEqual(JSON.parse(await readFile(codexHooks, 'utf8')), existingCodex);
 });
 
 test('global installation uses the host-specific paths', async t => {

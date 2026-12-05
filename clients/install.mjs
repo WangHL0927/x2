@@ -18,16 +18,6 @@ const routing = [
   end
 ].join('\n');
 
-const countMarker = `${product} intake · Count turns`;
-const stopMarker = `${product} intake · Check for a draft`;
-const compactMarker = `${product} intake · Preserve draft evidence`;
-const submitMarker = `${product} intake · Note submission`;
-const hookMarkers = {
-  Stop: [stopMarker],
-  UserPromptSubmit: [countMarker],
-  PreCompact: [compactMarker],
-  PostToolUse: [submitMarker]
-};
 const helperMarker = `// Managed by the ${product} intake installer.`;
 
 async function read(path) {
@@ -56,7 +46,7 @@ function route(before, uninstall) {
   return uninstall ? before : (text ? text + '\n\n' : '') + routing + '\n';
 }
 
-function updateHooks(before, handlers, uninstall) {
+function updateHooks(before, handlers, ownsHook, uninstall) {
   if (!before && uninstall) return before;
   let config;
   try {
@@ -76,7 +66,7 @@ function updateHooks(before, handlers, uninstall) {
       throw new Error('Unexpected hook group structure');
     }
     const groups = original.flatMap(group => {
-      const remaining = group.hooks.filter(entry => !hookMarkers[event].includes(entry?.statusMessage));
+      const remaining = group.hooks.filter(entry => !ownsHook(entry));
       if (remaining.length === group.hooks.length) return [group];
       return remaining.length ? [{ ...group, hooks: remaining }] : [];
     });
@@ -165,24 +155,26 @@ async function run() {
   for (const host of hosts) {
     const isClaude = host.name === 'claude';
     const triggerPath = join(host.intakeDir, 'trigger.mjs');
-    const commandHook = (script, statusMessage) => {
-      const args = [script, host.name];
-      if (script === triggerPath && values['mcp-server'] !== product) args.push(values['mcp-server']);
+    const ownsHook = entry => isClaude ? entry?.args?.[0] === triggerPath
+      : typeof entry?.command === 'string' && entry.command.includes(` ${shellQuote(triggerPath)} `);
+    const commandHook = () => {
+      const args = [triggerPath, host.name];
+      if (values['mcp-server'] !== product) args.push(values['mcp-server']);
       const command = isClaude
         ? { command: process.execPath, args }
         : { command: [process.execPath, ...args].map(shellQuote).join(' ') };
-      return { type: 'command', timeout: 2, ...command, statusMessage };
+      return { type: 'command', timeout: 2, ...command };
     };
     const handlers = {
-      Stop: [commandHook(triggerPath, stopMarker)],
-      UserPromptSubmit: [commandHook(triggerPath, countMarker)],
+      Stop: [commandHook()],
+      UserPromptSubmit: [commandHook()],
       ...(isClaude && {
-        PreCompact: [commandHook(triggerPath, compactMarker)],
-        PostToolUse: { matcher: `mcp__${values['mcp-server']}__submit`, hooks: [commandHook(triggerPath, submitMarker)] }
+        PreCompact: [commandHook()],
+        PostToolUse: { matcher: `mcp__${values['mcp-server']}__submit`, hooks: [commandHook()] }
       })
     };
     if (!values['no-route']) await plan(host.route, before => route(before, values.uninstall));
-    await plan(host.settings, before => updateHooks(before, handlers, values.uninstall));
+    await plan(host.settings, before => updateHooks(before, handlers, ownsHook, values.uninstall));
     await plan(triggerPath, before => managed(before, trigger, helperMarker, values.uninstall));
   }
 
