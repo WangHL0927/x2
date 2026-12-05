@@ -1,0 +1,35 @@
+# X2
+
+> 文档分三层：本文件（仓库结构、任务导航、硬约束）→ 子目录的 `AGENTS.md`（技术栈、命令、局部约定）→ `docs/`（完整设计）。按任务读到能完成为止，不必逐层读完。
+
+X2 是自部署的 agent 共享记忆服务。各目录：
+
+| 目录 | 内容 | 细则 |
+|---|---|---|
+| `server/` | API、MCP、后台审核与维护任务（Node、Fastify、PostgreSQL） | [server/AGENTS.md](server/AGENTS.md) |
+| `console/` | Web 管理界面（Umi、antd） | [console/AGENTS.md](console/AGENTS.md) |
+| `clients/` | Claude Code 与 Codex 的本机 hook 和安装器 | [clients/AGENTS.md](clients/AGENTS.md) |
+| `deploy/` | 单机部署模板与升级、备份步骤 | [deploy/README.md](deploy/README.md) |
+| `docs/` | 架构、API、决策记录、UI 与测试规范 | [docs/README.md](docs/README.md) |
+
+## 任务导航
+
+| 要做的事 | 先读 |
+|---|---|
+| 改 HTTP 接口或 MCP 工具 | [docs/03-api.md](docs/03-api.md)，改完同步该文档 |
+| 新增错误 | `server/src/shared/error-codes.ts` 先登记，编号区段见 [API 错误](docs/03-api.md) |
+| 改表结构 | [存储与记忆模型](docs/decisions/01-storage-and-memory-model.md) 的迁移约定 |
+| 改审核、整理或内置 agent | [内置 agent](docs/decisions/07-builtin-agents.md)、[入库与审核](docs/decisions/03-intake-and-review.md) |
+| 改入库标准或提交步骤 | `server/prompts/intake.md`、`server/prompts/intake-procedure.md`，见 [server/README.md](server/README.md#运行时提示词) |
+| 改 console 页面 | [docs/04-ui.md](docs/04-ui.md) |
+| 写测试 | [docs/05-testing.md](docs/05-testing.md) |
+| 改部署步骤 | [deploy/README.md](deploy/README.md) |
+
+## 硬约束
+
+- 测试按 [测试规范](docs/05-testing.md)：只测系统边界、断言结果；测什么由设计确定，不自行扩展。
+- 结构变更用新增迁移；已发布的迁移文件不改。
+- 对外契约（HTTP、MCP、环境变量、安装方式）的变化写进 `CHANGELOG.md`。
+- 文档只写现状，不写人名、对话原话和修订过程。决策被取代时直接改写决策文档。
+- 不提交凭据、`.env`、数据库备份。
+- 提交前在改动涉及的目录运行检查：server `npm run lint && npm test`，console `npm run lint && npm test && npm run build`，clients `node --test`。
