@@ -9,13 +9,13 @@
 ## 怎么运作
 
 1. agent 通过 MCP 检索记忆。
-2. 你确认决定或纠正 agent 时，本机 hook 提醒它按入库标准提交草稿。
+2. 出现决定、纠正等信号或累计一定轮数时，本机 hook 提醒 agent 按入库标准提交草稿。
 3. X2 在后台审核：校验权限和版本，再由模型对照已有记忆判断重复、冲突或合并，然后收录或驳回。
-4. 收录后，所有接入的 agent 都能检索到。
+4. 收录后，有权读取该空间的 agent 都能检索到。
 
 ## 特点
 
-- **在会话里总结**：草稿由当前会话的 agent 当场整理。它有完整上下文，分得清你确认的决定和试过就放弃的方案；也不必把对话再发给另一个模型总结，直接复用会话上下文和缓存，省 token。
+- **在会话里总结**：草稿由当前会话的 agent 当场整理。它有完整上下文，分得清用户确认的决定和试过就放弃的方案；也不必把对话再发给另一个模型总结，直接复用会话上下文和缓存，省 token。
 - **对照记忆库审核**：审核员把草稿和库里的相关页比对，重复的不收，可补充的并入已有页，矛盾或依据不足的驳回，记忆库保持精简、准确。见[入库与审核](docs/decisions/03-intake-and-review.md)。
 
 ## 本机试用
@@ -41,7 +41,7 @@ cd console && npm ci && npm run dev
 
 ## 接入 agent
 
-每个 agent 用自己的身份和 key。在 `server/` 下执行（服务器上先进入加载了 `/etc/x2/x2.env` 的 `x2` 用户 shell，见[部署说明](deploy/README.md#初始化)）：
+每个 agent 用自己的身份和 key。本机试用时在 `server/` 下执行：
 
 ```sh
 npm run agent:create -- --name claude-code --manager alice \
@@ -49,7 +49,14 @@ npm run agent:create -- --name claude-code --manager alice \
 npm run key:create -- --agent claude-code --name laptop   # key 只显示一次
 ```
 
-其他 agent 换个 `--name` 照做。`--grant` 和 `--default-space` 让它把记忆写进你的个人空间。
+服务器上执行：
+
+```sh
+cd /opt/x2/server && sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run agent:create -- --name claude-code --manager alice --grant user:alice:write --default-space user:alice'
+cd /opt/x2/server && sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run key:create -- --agent claude-code --name laptop'
+```
+
+其他 agent 换个 `--name` 照做。`--grant` 和 `--default-space` 让 agent 把记忆写进用户的个人空间。
 
 在客户端机器上把 key 设为 `X2_API_KEY`（Claude Code 或 Codex 启动时能读到的环境变量，见[接入步骤](clients/AGENT_SETUP.md#0-准备)），然后让 agent 自己完成接入：
 

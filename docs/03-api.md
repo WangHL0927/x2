@@ -1,6 +1,6 @@
 # API 契约
 
-本文是 X2 的 HTTP 接口和 MCP 工具参考：先查响应格式、错误码与鉴权，再按功能查接口参数和结果。设计背景见[决策记录](decisions/README.md)，数据库结构见 `server/migrations/`。
+本文是 X2 的 HTTP 接口和 MCP 工具参考：先查响应格式和[鉴权](#鉴权)，再按功能查 [HTTP 接口](#http-接口前缀-v1json)、[MCP](#mcp) 和[错误码](#错误码)。设计背景见[决策记录](decisions/README.md)，数据库结构见 `server/migrations/`。
 
 ## 响应格式
 
@@ -9,11 +9,11 @@
   - `code` 是下表登记的数字业务码，`details.reason` 是同一条记录的名称。
   - `details` 为 `{reason, fields?, context?, retry_after_seconds?}`。HTTP 400 的通用入参校验使用 `invalid_input`；有专门错误码的校验（如 `invalid_tag`、`mixed_space`）直接返回该码。`fields` 每项为 `{field, reason, message?}`，字段原因取值为 `required`、`unsupported`、`empty_patch`、`invalid`。
   - `message` 只给人看，程序不得拿它做分支判断。
-- 外层 `request_id` 用于请求追踪，取请求头 `X-Request-Id` 或由服务端生成。记录了 `log_access` 的 query 和 read 可用结果正文里的 `request_id` 归属反馈。调用方传入追踪头时，服务端另分配结果 ID，每份结果可单独归属。
+- 外层 `request_id` 用于请求追踪，取请求头 `X-Request-Id` 或由服务端生成。query 和 read 的结果正文包含 `request_id`。有 `log_access` 记录时，可用该结果 ID 归属反馈。调用方传入追踪头时，服务端另分配结果 ID，每份结果可单独归属。
 - 分页：`page`（默认 1）和 `rows` 放在请求体顶层。草稿列表筛选使用 `filters`，记忆检索参数直接放在顶层。
   - `/draft/list` 和 `/space/list` 的 `rows` 默认 100，上限 1000，`result` 包含 `{items, total}`。
   - `/memory/query` 的 `rows` 默认 5，上限 50，`result` 含 `request_id`、`pinned`、`hits`、`total` 和可选的 `browse`、`degraded`。
-- MCP 工具成功时直接返回结果。失败时返回 `isError`，文本内容为 JSON 对象 `{code, message, reason, fields?, context?}`。SSE `error`、批量反馈拒收项和内置工具的 `error` 值使用同一对象。
+- MCP 工具成功时返回结果，结果在 `content[0].text`。失败时返回 `isError`，文本内容为 JSON 对象 `{code, message, reason, fields?, context?}`。SSE `error`、批量反馈拒收项和内置工具的 `error` 值使用同一对象。
 
 ## 错误码
 
@@ -225,7 +225,7 @@
 - 非空 `q` 走标题、标签关键词和分片向量两路。两路在筛选后各取前 50 页，按 RRF 合并。REST 的 `total` 是排除 `pinned` 中的页后，两路候选去重的数量，最多 100。空 `q` 浏览所有可见有效页，`total` 为完整计数。多字查询时，单码点查询词只参与标签的精确匹配。整个查询只有一个码点时，也匹配标题。
 - 向量命中可返回当前版本分片的 `snippet` 和 `snippet_heading`。旧向量参与排序时，摘要取当前正文开头。
 - embedding 未配置、超时或失败时，返回 `degraded: true` 并使用关键词结果。翻页途中降级可能造成跳过或重复。正常检索和浏览省略该字段。
-- 非空查询的 `q` 会发给 embedding 服务。草稿在审核找相关页时，标题和完整正文也会发给 embedding 服务。
+- 非空查询的 `q` 会发给 embedding 服务。草稿在审核找相关页时，标题加正文开头（合计约 800 个字符）也会发给 embedding 服务。
 - `sort: "updated"` 按页的 `updated_at` 倒序，以 ID 打破同时间的并列。`project` 接受项目名，`project_only: true` 要求提供 `project`。console 记忆页的 URL 使用项目 ID，查询时传该 ID 对应的当前项目名。`has_negative_feedback: true` 仅匹配当前版本已有负面质量反馈的页。`needs_review: true` 仅匹配当前版本有质量反馈，或最近一次修正任务失败或返回 `no_change` 的有效页。所有筛选在分页前执行。
 - `change` 在 `rev = 1` 时为 `created`，其余为 `updated`。`absorbed_count` 统计调用者可见空间里被并入该页的归档页。
 - `/page/get` 按 ID 读取可见的当前页。已删除页返回 404。结果含 `request_id, id, kind, title, space, projects, status, rev, body, next_offset, updated_at, tags` 及 console 所需的 `tags_locked, evidence_snippet, feedback, recalls_30d`。正文偏移按 Unicode 字符计，每次最多返回 100,000 个字符，`next_offset` 为空表示读完。续读（`offset > 0`）时传入首次读到的 `rev`；页已改版则返回 409 `page_changed`，`details.context.rev` 为当前版本，应从头重读。
@@ -275,7 +275,7 @@
 
 ### 任务队列
 
-- `kind` 取 `consolidate`、`correct` 或 `refresh_tags`。整理需要 2–30 个不重复的有效页，须在同一空间，知识与碎片可以同组，置顶页不参与整理。修正和刷新各需要 1 页。人工修正须提供 1–2000 字符的 `instruction`。其他任务传入指令时返回 400 `invalid_input`，`fields` 中的 `instruction` 标为 `unsupported`。
+- `kind` 取 `consolidate`、`correct` 或 `refresh_tags`。整理需要 2–30 个不重复的有效页，须在同一空间，知识与碎片可以同组，人工发起整理时不能包含置顶页；每日扫描会把置顶页单独分组。修正和刷新各需要 1 页。人工修正须提供 1–2000 字符的 `instruction`。其他任务传入指令时返回 400 `invalid_input`，`fields` 中的 `instruction` 标为 `unsupported`。
 - 各页所在空间必须可写。页数不满足要求或页跨空间时分别返回 400 `invalid_page_count`、`mixed_space`。其他结果包括 409 `page_pinned`、`page_not_active`、`task_overlap`，403 `space_read_only` 或 404 `not_found`。任务状态不允许重试或放弃时返回 409 `task_state_invalid`。
 - 列表按 `created_at desc, id desc` 排序，返回 `{items, total}`。第一页从 1 起，默认每页 20 条，最多 100 条。`state` 可传一个值或数组，取值为 `queued`、`running`、`done`、`failed`、`dismissed`。
 - 任务条目含 `id, kind, state, space, pages: [{id, title}], input, attempts, result, draft, can_dismiss, can_retry, created_at`。`input` 只公开 `instruction`。`draft` 为本次任务完成时生成的草稿，包含 `id`、`state` 及可选的 `reason`、`page`，本次未生成草稿时为 null。`result` 为 `{no_change: true, reason}`、`{error}`、`{tags}` 或 null。刷新成功时，任务完成并在 `result.tags` 返回写入后的标签。两个操作标记按当前状态和租约计算，实际重试或放弃仍要求空间可写。

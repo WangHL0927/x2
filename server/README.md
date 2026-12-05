@@ -26,11 +26,13 @@
 
 空库需先由有权限的角色安装 TimescaleDB 和 pgvector 扩展到 `public`，或用有权安装扩展的角色执行迁移。迁移等待单个锁最多 5 秒，失败后可以重跑。
 
-日志和指标保留期在 [.env.example](.env.example) 中按流设置，`0` 表示永久保留。访问日志至少保留 7 天，页面指标至少保留 30 天。指标任务每小时为上个 UTC 日写健康快照并清理过期分块。运行日志通过 `journalctl -u x2` 查看。
+## 日志保留
+
+日志和指标保留期在 [.env.example](.env.example) 中按流设置，`0` 表示永久保留。访问日志至少保留 7 天，页面指标至少保留 30 天。指标任务每小时为上个 UTC 日写健康快照并清理过期分块。
 
 ## 测试
 
-测试库使用 PostgreSQL 18 和 TimescaleDB 2.24.0，使用 Apache 许可启动。测试在数据库里建临时 schema，只允许连接 `127.0.0.1:54319` 上名为 `x2` 的库。用户名或密码与以下示例不同时，用 `DATABASE_URL` 覆盖。
+测试库使用 PostgreSQL 18 和 TimescaleDB 2.24.0，使用 Apache 许可启动：测试库只启用 Apache 许可的 TimescaleDB 功能，与部署要求一致。测试在数据库里建临时 schema，只允许连接 `127.0.0.1:54319` 上名为 `x2` 的库。用户名或密码与以下示例不同时，用 `DATABASE_URL` 覆盖。
 
 ```sh
 docker run -d --name x2-tsdb-test -p 127.0.0.1:54319:5432 \
