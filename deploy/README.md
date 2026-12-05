@@ -1,6 +1,6 @@
 # 部署
 
-你可以在一台 Linux 主机上部署 X2：用 systemd 运行 X2 server，用 nginx 对外提供服务。数据库使用托管 PostgreSQL，通过内网连接，见 [存储设计](../docs/decisions/01-storage-and-memory-model.md)。nginx 提供 console 的静态文件，并将 `/v1` 和 `/mcp` 反向代理到 server。
+你可以在一台 Linux 主机上部署 X2：用 systemd 运行 X2 server，用 nginx 对外提供服务。数据库可以使用托管 PostgreSQL，通过内网连接，也可以装在同一台服务器上。见[存储设计](../docs/decisions/01-storage-and-memory-model.md)。nginx 提供 console 的静态文件，并将 `/v1` 和 `/mcp` 反向代理到 server。
 
 本目录的文件：
 
@@ -13,11 +13,20 @@
 
 部署前，准备好主机、数据库、域名和模型服务。
 
-- 主机：Node 26、nginx（模板的 `http2 on` 需要 1.25.1 或更新版本）、certbot、OpenSSL、flock、git（通过 Git 安装时需要）。
+- 主机：Node 26、nginx（模板的 `http2 on` 需要 1.25.1 或更新版本）、certbot、OpenSSL、flock、git。
 - Node 26 按 [Node.js 官方下载说明](https://nodejs.org/en/download)安装；发行版自带的版本通常较旧，安装后用 `node -v` 确认。
-- 数据库：单独建库和账号，只给这个库的权限，白名单只放主机的内网地址。
+- 数据库：准备 PostgreSQL 18，单独建库和账号，只给这个库的权限。托管数据库的白名单只放主机的内网地址。部署前确认数据库能安装 TimescaleDB 2.24.0 和 pgvector；托管库请先确认服务商是否支持。你也可以在同一台服务器上安装 PostgreSQL，按 [TimescaleDB](https://www.tigerdata.com/docs/get-started/choose-your-path/install-timescaledb) 和 [pgvector](https://github.com/pgvector/pgvector#installation) 官方说明安装扩展。由有权限的角色将两个扩展装到 X2 数据库的 `public`，迁移账号需要能在该库建表。
 - 域名指向主机，证书用 certbot 申请。
-- 准备 OpenAI 兼容模型服务的接口地址和密钥。启动后，在 console 的「设置 › 模型供应商」添加供应商并设置向量模型。向量模型须接受 `dimensions: 1024` 并返回 1024 维向量。X2 内置的审核员、整理员和对话助手依赖工具调用，对话依赖流式输出。对话助手在界面中叫「哈基基」。在各自 Agent 详情页设置它们使用的模型。缺少审核或向量配置时，需要模型的草稿会留在待审并退避重试，错误分别为 `ai_not_configured` 或 `embedding_not_configured`。
+- 模型：准备 OpenAI 兼容模型服务的接口地址和密钥。向量模型须接受 `dimensions: 1024` 并返回 1024 维向量。X2 内置的审核员、整理员（负责整理记忆）和对话助手依赖工具调用，对话依赖流式输出。对话助手在界面中叫「哈基基」。
+
+扩展装好后，连接 X2 数据库，在 `psql` 中执行以下检查。确认结果包含 `timescaledb`（版本为 `2.24.0`）和 `vector`；许可模式的检查结果应为 `apache`。
+
+```sql
+select extname, extversion from pg_extension;
+show timescaledb.license;
+```
+
+启动后，在 console 的「设置 › 模型供应商」添加供应商并设置向量模型，再在各个 Agent 详情页选择它们使用的模型。缺少审核或向量配置时，需要模型的草稿会留在待审并退避重试，错误分别为 `ai_not_configured` 或 `embedding_not_configured`。
 
 ## 安装
 
@@ -32,12 +41,12 @@ cd /opt/x2/server && sudo -u x2 npm ci --omit=dev   # 含原生模块 @node-rs/j
 
 sudo install -d -m 0750 -o root -g x2 /etc/x2
 sudo test -e /etc/x2/x2.env || sudo install -m 0640 -o root -g x2 ../deploy/x2.env.example /etc/x2/x2.env
-sudo sh ../deploy/ensure-secret-key.sh   # 然后填入数据库等实际配置
+sudo sh ../deploy/ensure-secret-key.sh
 ```
 
-配置文件缺少 `X2_SECRET_KEY` 时，部署脚本会自动生成 32 字节随机数，按 base64 写入。脚本不会覆盖已有配置。请把主密钥和数据库备份一起妥善保管。恢复供应商密钥时需要当时使用的主密钥。
+编辑 `/etc/x2/x2.env`，至少填入 `DATABASE_URL`。`X2_SECRET_KEY` 由脚本生成，不要改。配置文件缺少 `X2_SECRET_KEY` 时，部署脚本会自动生成 32 字节随机数，按 base64 写入。脚本不会覆盖已有配置。请把主密钥和数据库备份一起妥善保管。恢复供应商密钥时需要当时使用的主密钥。
 
-构建 console 有两种方式。你可以在服务器的仓库根目录运行 `cd console && npm ci && npm run build`；也可以在开发机的仓库根目录运行下面的命令，构建后同步到主机的 `/opt/x2/console/dist`。同步时使用对 `/opt/x2` 有写权限的身份（如 root）：
+构建 console 有两种方式。你可以在服务器的仓库根目录以可执行 `sudo` 的身份运行 `cd console && sudo -u x2 npm ci && sudo -u x2 npm run build`；也可以在开发机的仓库根目录运行下面的命令，构建后同步到主机的 `/opt/x2/console/dist`。同步时使用对 `/opt/x2` 有写权限的身份（如 root）：
 
 ```sh
 cd console && npm ci && npm run build
@@ -46,17 +55,17 @@ rsync -a --delete dist/ <host>:/opt/x2/console/dist/
 
 ## 初始化
 
-初始化会迁移数据库、创建用户，并为 agent 创建账号和 key。数据库需要 PostgreSQL 18，以及安装在 `public` 的 TimescaleDB 2.24.0 和 pgvector。部署兼容 TimescaleDB 的 Apache 许可模式，可用 `show timescaledb.license` 检查。日汇总和保留期清理由 X2 服务执行。
+初始化会迁移数据库并创建用户。数据库扩展和许可模式的检查见「准备」。日汇总和保留期清理由 X2 服务执行。
 
-环境文件为 `root:x2`、`0640`。在服务器上以可执行 `sudo` 的身份运行下面的命令，从任意目录开始。命令以 `x2` 身份加载环境文件。命令行加载时使用 root 或 `x2` 身份，不要以普通用户直接加载或打印内容。
+环境文件为 `root:x2`、`0640`。在服务器上以可执行 `sudo` 的身份运行下面的命令，从任意目录开始。这些命令都用 `sudo -u x2` 执行，不要直接查看环境文件。
 
 ```sh
 cd /opt/x2/server
 sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run migrate'
 sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run user:create -- --name <username>' # 从标准输入读密码，至少 12 位；第一个用户同时成为整理用户
-sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run agent:create -- --name claude-code --manager <username> --grant user:<username>:write --default-space user:<username>'
-sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run key:create -- --agent claude-code --name <key-name>' # 只输出一次 key，直接交给客户端配置
 ```
+
+接入 agent 见 [README「接入 agent」](../README.md#接入-agent)。
 
 ## 启动
 
@@ -72,7 +81,7 @@ server {
 }
 ```
 
-在服务器上以可执行 `sudo` 的身份从任意目录运行以下命令，启动服务并配置 nginx 和证书：
+在服务器上以可执行 `sudo` 的身份从任意目录运行以下命令，启动服务并配置 nginx 和证书。替换模板中的域名时，证书路径也会一并替换：
 
 ```sh
 sudo install -m 0644 /opt/x2/deploy/x2.service /etc/systemd/system/x2.service
@@ -81,8 +90,10 @@ sudo systemctl daemon-reload && sudo systemctl enable --now x2
 sudo install -d /var/www/certbot
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot certonly --webroot -w /var/www/certbot -d <domain>
-# 取得证书后，先在完整模板中替换域名和证书路径，再安装
-sudo install -m 0644 /opt/x2/deploy/x2.nginx.conf /etc/nginx/conf.d/x2.conf
+# 取得证书后，将 <domain> 替换为你的域名
+cp /opt/x2/deploy/x2.nginx.conf /tmp/x2.nginx.conf
+sed -i 's/x2\.example\.com/<domain>/g' /tmp/x2.nginx.conf
+sudo install -m 0644 /tmp/x2.nginx.conf /etc/nginx/conf.d/x2.conf
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
@@ -96,9 +107,37 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ## 升级
 
-顺序是先停服、再备份、再同步代码，备份点对应升级前的代码和库结构。
+先停服并备份，再更新代码。备份点对应升级前的代码和库结构。
 
-在开发机的仓库根目录，以有权读写仓库和导出目录的身份运行下面的命令。先确认 `main` 工作树干净，再构建 console 并导出当前提交。导出目录权限须为 755，否则 rsync 会把 700 带到服务器目录，导致 nginx 返回 403/500。
+在服务器上以可执行 `sudo` 的身份从任意目录停服，并做逻辑备份（见下文「备份与恢复」）。同时保存匹配的 `X2_SECRET_KEY`，记下 `/opt/x2/REVISION` 里的升级前版本：
+
+```sh
+sudo systemctl stop x2
+# 备份数据库和 X2_SECRET_KEY
+```
+
+在服务器上以可执行 `sudo` 的身份运行以下命令。在 `/opt/x2` 以 `x2` 身份拉取代码；server 依赖有变化时才安装。然后构建 console、补齐主密钥、迁移并启动：
+
+```sh
+cd /opt/x2
+sudo -u x2 git pull
+sudo -u x2 git rev-parse HEAD | sudo tee /opt/x2/REVISION > /dev/null
+cd server
+sudo -u x2 npm ci --omit=dev              # 仅依赖有变化时执行
+cd ../console && sudo -u x2 npm ci && sudo -u x2 npm run build
+cd ../server
+sudo sh ../deploy/ensure-secret-key.sh
+sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run migrate'
+sudo systemctl start x2
+```
+
+检查 `/opt/x2/REVISION`、服务状态和日志无 error，确认首页返回 200、MCP `query` 可用。
+
+### 备选：从开发机投放
+
+服务器不便访问 GitHub，或内存小、不便构建 console 时，可以在开发机构建并投放。`rsync --delete` 会删除服务器上的 `.git`，之后只能继续用投放方式升级。
+
+在开发机的仓库根目录，以有权读写仓库和导出目录的身份运行以下命令。先确认 `main` 工作树干净，再构建 console 并导出当前提交。导出目录权限须为 755，否则 rsync 会把 700 带到服务器目录，导致 nginx 返回 403/500。
 
 ```sh
 git switch main
@@ -110,14 +149,7 @@ cp -R console/dist <export-dir>/console/dist
 git rev-parse HEAD > <export-dir>/REVISION
 ```
 
-在服务器上以可执行 `sudo` 的身份从任意目录停服，并做逻辑备份（见下文「备份与恢复」）。同时保存匹配的 `X2_SECRET_KEY`，记下 `/opt/x2/REVISION` 里的升级前版本：
-
-```sh
-sudo systemctl stop x2
-# 备份数据库
-```
-
-从开发机的任意目录运行以下命令，同步导出目录。使用对服务器 `/opt/x2` 有写权限的身份（如 root）：
+在服务器上按上面的步骤停服并备份。再从开发机的任意目录运行以下命令，使用对服务器 `/opt/x2` 有写权限的身份（如 root）同步导出目录：
 
 ```sh
 rsync -a --delete --exclude '/server/node_modules/' --exclude '/console/node_modules/' <export-dir>/ <host>:/opt/x2/
@@ -133,7 +165,7 @@ sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run migrate'
 sudo systemctl start x2
 ```
 
-检查 `/opt/x2/REVISION`、服务状态和日志无 error，确认首页返回 200、MCP `query` 可用。
+按上面的检查步骤检查版本、服务、首页和 MCP。
 
 ## 备份与恢复
 
