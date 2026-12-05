@@ -1,0 +1,37 @@
+.chat-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--app-space-md);
+}
+
+.chat-sidebar {
+  flex: 0 0 16rem;
+  min-width: 0;
+}
+
+.chat-conversations {
+  max-height: 65dvh;
+  overflow: auto;
+}
+
+.chat-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-main-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-space-md);
+  height: 70dvh;
+}
+
+.chat-messages {
+  flex: 1;
+  min-height: 0;
+}
+
+.chat-user-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

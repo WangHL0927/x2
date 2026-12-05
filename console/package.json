@@ -1,0 +1,75 @@
+{
+  "name": "x2-console",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": "26.x"
+  },
+  "scripts": {
+    "dev": "max dev",
+    "build": "max build",
+    "postbuild": "node -e \"require('node:fs').rmSync('dist/stats.json', { force: true })\"",
+    "prepare": "max setup",
+    "tsc": "tsc --noEmit",
+    "typecheck": "npm run tsc",
+    "lint": "biome ci && npm run tsc",
+    "test": "vitest run"
+  },
+  "browserslist": [
+    "defaults"
+  ],
+  "dependencies": {
+    "@ant-design/icons": "^6.3.4",
+    "@ant-design/pro-components": "3.1.16-0",
+    "@ant-design/x": "^2.10.0",
+    "@tanstack/react-query": "^5.108.4",
+    "antd": "^6.7.2",
+    "dayjs": "^1.11.23",
+    "diff": "^9.0.0",
+    "echarts": "^6.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@ant-design/cli": "^6.7.2",
+    "@biomejs/biome": "^2.6.9",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@umijs/max": "^4.7.43",
+    "happy-dom": "^21.0.4",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "@babel/core@7.23.6": "7.29.16",
+    "@babel/runtime@7.23.6": "7.29.16",
+    "@umijs/bundler-mako": {
+      "rimraf": "6.1.4"
+    },
+    "@umijs/plugins": {
+      "@ant-design/pro-components": "$@ant-design/pro-components",
+      "axios": "0.35.0"
+    },
+    "@umijs/plugin-run": {
+      "tsx": "4.23.15"
+    },
+    "@umijs/preset-umi": {
+      "path-to-regexp": "1.9.0"
+    },
+    "@utoo/pack": {
+      "@hono/node-server": "2.1.11",
+      "@hono/node-ws": "1.3.2"
+    },
+    "dva-immer": {
+      "immer": "9.0.21"
+    }
+  }
+}

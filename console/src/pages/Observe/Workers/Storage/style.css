@@ -1,0 +1,26 @@
+.app-storage-bar {
+  --app-storage-bar-height: 14px;
+  --app-storage-segment-gap: 2px;
+
+  display: flex;
+  gap: var(--app-storage-segment-gap);
+  block-size: var(--app-storage-bar-height);
+  border-radius: var(--ant-border-radius-lg);
+  overflow: hidden;
+}
+
+.app-storage-bar > span {
+  flex-basis: 0;
+}
+
+.app-storage-list,
+.app-storage-tables {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.app-storage-tables {
+  padding-block-start: var(--ant-padding-xs);
+  padding-inline-start: var(--ant-padding-lg);
+}

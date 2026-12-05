@@ -1,0 +1,501 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { groupConsolidationCandidates, scanConsolidation } from '../src/upkeep/consolidate-scan.ts';
+import { runReviewBatch } from '../src/intake/review-worker.ts';
+import { executeTask, runTaskBatch } from '../src/upkeep/task-worker.ts';
+import { claimTask } from '../src/tasks/tasks.ts';
+import { embeddingVector } from './fixtures.ts';
+import { mockModels, retrievalFixture, toolReply, verdict } from './retrieval-fixtures.ts';
+
+const signal = () => new AbortController().signal;
+const beforeScan = new Date('2026-11-20T00:00:00Z');
+const consolidation = { title: 'Combined', sections: ['sections/combined.md'], tags: ['combined'], reason: 'Includes each original.' };
+const writeConsolidation = () => toolReply('write_file', { path: 'sections/combined.md', content: 'The complete combined body' });
+async function configure(f: Awaited<ReturnType<typeof retrievalFixture>>) {
+  await f.db.query('update tenant set automation_user_id = $2 where id = $1', [f.user.tenant_id, f.user.id]);
+}
+
+test('整理分组', async t => {
+  {
+    const candidates = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, kind: 'fragment' as const }));
+    const edges = [
+      { p: 'a', q: 'b' }, { p: 'd', q: 'e' },
+      { p: 'a', q: 'c' }, { p: 'b', q: 'c' },
+      { p: 'c', q: 'd' }, { p: 'c', q: 'e' }
+    ];
+    assert.deepEqual(groupConsolidationCandidates(candidates, edges),
+      [{ page_ids: ['a', 'b', 'c'] }, { page_ids: ['d', 'e'] }]);
+  }
+
+  {
+    const f = await retrievalFixture(t);
+    await configure(f);
+    const tags = ['one', 'two'];
+    const center = await f.seed('Center', { tags, kind: 'fragment' });
+    await f.chunks(center, embeddingVector(1, 0, 0, 0));
+    const leaves = [];
+    for (const axis of [1, 2, 3]) {
+      const id = await f.seed(`Leaf ${axis}`, { tags });
+      await f.chunks(id, embeddingVector(0.7, ...[1, 2, 3].map(i => i === axis ? Math.sqrt(0.51) : 0)));
+      leaves.push(id);
+    }
+    const expected = [{ page_ids: [center, ...leaves.sort().slice(0, 2)].sort() }];
+    for (const day of [20, 21]) {
+      await scanConsolidation(f.db, {}, new Date(`2026-11-${day}T19:00:00Z`),
+        async () => assert.fail('Unexpected scan failure'), signal());
+      const { items } = await f.result('task/list', { state: 'queued' });
+      assert.deepEqual(items.map(({ pages }: { pages: { id: string }[] }) =>
+        ({ page_ids: pages.map(({ id }) => id).sort() })), expected);
+      await f.result('task/dismiss', { id: items[0].id });
+    }
+  }
+});
+
+test('expired leases fence late draft and tag writes, including after attempts reset', async t => {
+  const f = await retrievalFixture(t);
+  const a = await f.seed('First');
+  const b = await f.seed('Second');
+  const queued = await f.createTask({ kind: 'consolidate', page_ids: [b, a, a] });
+  assert.deepEqual(queued.pages.map((page: { id: string }) => page.id), [a, b].sort());
+  assert.equal(queued.state, 'queued');
+
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const staleTagger = Promise.withResolvers<void>();
+  const releaseStaleTagger = Promise.withResolvers<void>();
+  const currentTagger = Promise.withResolvers<void>();
+  const releaseCurrentTagger = Promise.withResolvers<void>();
+  let retrying = false;
+  let calls = 0;
+  mockModels(t, async ({ context, messages }) => {
+    if (context?.stage === 'tag' && context.title === 'Tag refresh target') {
+      const { entered, release, tags } = retrying
+        ? { entered: currentTagger, release: releaseCurrentTagger, tags: ['current'] }
+        : { entered: staleTagger, release: releaseStaleTagger, tags: ['obsolete'] };
+      entered.resolve();
+      await release.promise;
+      return { tags };
+    }
+    assert.equal(context?.stage, 'consolidate');
+    if (messages?.at(-1)?.role !== 'user') return consolidation;
+    if (++calls === 1) {
+      entered.resolve();
+      await release.promise;
+      return { ...consolidation, title: 'Obsolete writer' };
+    }
+    return writeConsolidation();
+  });
+  const old = (await claimTask(f.db))!.task;
+  const staleResult = executeTask(f.db, old, {}, signal());
+  await entered.promise;
+  try {
+    await f.db.query("update task set lease_until = now() - interval '5 seconds' where id = $1", [queued.id]);
+    const next = (await claimTask(f.db))!.task;
+    assert.equal(next.generation, old.generation + 1);
+    await executeTask(f.db, next, {}, signal());
+  } finally {
+    release.resolve();
+    await staleResult;
+  }
+  assert.deepEqual(await f.db.query("select state, attempts from task where id = $1", [queued.id]),
+    [{ state: 'done', attempts: 2 }]);
+  assert.deepEqual(await f.db.query("select proposed->>'title' as title from draft where task_id = $1", [queued.id]),
+    [{ title: 'Combined' }]);
+
+  const page = await f.seed('Tag refresh target', { tags: ['initial'] });
+  const pending = await f.createTask({ kind: 'refresh_tags', page_ids: [page] });
+  const attempt = (await claimTask(f.db))!.task;
+  const oldRefresh = executeTask(f.db, attempt, {}, signal());
+  let newRefresh: Promise<void> | undefined;
+  try {
+    await Promise.race([staleTagger.promise, oldRefresh.then(() => assert.fail('Old task did not reach the model'))]);
+    await f.db.query("update task set lease_until = now() - interval '1 second', attempts = 3 where id = $1", [pending.id]);
+    await claimTask(f.db);
+    await f.result('task/retry', { id: pending.id });
+    const reclaimed = (await claimTask(f.db))!.task;
+    assert.equal(reclaimed.attempts, attempt.attempts);
+    assert.deepEqual(reclaimed.page_revs, attempt.page_revs);
+    assert.ok(reclaimed.generation > attempt.generation);
+    retrying = true;
+    newRefresh = executeTask(f.db, reclaimed, {}, signal());
+    await Promise.race([currentTagger.promise, newRefresh.then(() => assert.fail('Retried task did not reach the model'))]);
+
+    releaseStaleTagger.resolve();
+    await oldRefresh;
+    assert.deepEqual(await f.db.one('select state, generation, result from task where id = $1', [pending.id]),
+      { state: 'running', generation: reclaimed.generation, result: null });
+    assert.deepEqual((await f.result('page/get', { id: page })).tags, ['initial']);
+  } finally {
+    releaseStaleTagger.resolve();
+    releaseCurrentTagger.resolve();
+    await Promise.all([oldRefresh, newRefresh]);
+  }
+  const finished = await f.taskItem(pending.id);
+  assert.deepEqual([finished.state, finished.result], ['done', { tags: ['current'] }]);
+  assert.deepEqual((await f.result('page/get', { id: page })).tags, ['current']);
+});
+
+test('overlapping body tasks serialize and block occupied pages, while refresh may coexist', async t => {
+  const f = await retrievalFixture(t);
+  const [a, b, c] = await Promise.all(['A', 'B', 'C'].map(title => f.seed(title)));
+  const requests = await Promise.all([[a, b], [b, c]].map(page_ids =>
+    f.post('task/create', { kind: 'consolidate', page_ids })));
+  assert.deepEqual(requests.map(response => response.statusCode).sort(), [200, 409]);
+  assert.equal(requests.find(response => response.statusCode === 409)!.json().details.reason, 'task_overlap');
+  assert.equal((await f.result('task/list', { state: ['queued', 'running'] })).total, 1);
+
+  const first = await f.createTask({ kind: 'refresh_tags', page_ids: [b] });
+  assert.equal((await f.createTask({ kind: 'refresh_tags', page_ids: [b] })).id, first.id);
+  assert.equal((await f.db.one<{ count: number }>("select count(*)::int as count from task where kind = 'refresh_tags'"))!.count, 1);
+  const wrongSpace = await f.seed('Other space', { space: f.destination });
+  const wrongKind = await f.seed('Different kind', { kind: 'rule' });
+  for (const [page_ids, reason, status] of [[[a], 'invalid_page_count', 400], [[a, wrongSpace], 'mixed_space', 400],
+    [[a, wrongKind], 'page_pinned', 409]] as const) {
+    const response = await f.post('task/create', { kind: 'consolidate', page_ids });
+    assert.equal(response.statusCode, status);
+    assert.equal(response.json().details.reason, reason);
+  }
+  const archived = await f.seed('Archived fact', { status: 'archived' });
+  for (const [page_ids, reason, code] of [
+    [[a, wrongKind], 'page_pinned', 409],
+    [[archived, wrongKind], 'page_pinned', 409],
+    [[a, archived], 'space_read_only', 403]
+  ] as const) {
+    const response = await f.post('task/create', { kind: 'consolidate', page_ids }, f.readerKey);
+    assert.equal(response.statusCode, code);
+    assert.equal(response.json().details.reason, reason);
+  }
+  assert.equal((await f.post('task/create', { kind: 'refresh_tags', page_ids: [a] }, f.readerKey)).statusCode, 403);
+  assert.equal((await f.post('task/list', {}, f.agentKey)).statusCode, 403);
+  assert.equal((await f.post('task/list', { rows: 101 })).statusCode, 400);
+  assert.equal((await f.post('task/create', { kind: 'correct', page_ids: [a] })).statusCode, 400);
+  assert.equal((await f.post('task/create', { kind: 'refresh_tags', page_ids: [a], instruction: 'Do something' })).json()
+    .details.reason, 'invalid_input');
+  assert.equal((await f.post('draft/submit', {
+    op: 'consolidate', proposed: {}, absorbed: [], task_id: first.id
+  })).statusCode, 400);
+
+  mockModels(t, ({ context, messages }) => context?.stage === 'consolidate'
+    ? messages?.at(-1)?.role === 'user' ? writeConsolidation() : consolidation
+    : { tags: ['fresh'] });
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  const blocked = await f.post('task/create', { kind: 'correct', page_ids: [b], instruction: 'Fix B' });
+  assert.equal(blocked.statusCode, 409);
+  assert.equal(blocked.json().details.reason, 'task_overlap');
+});
+
+test('整理任务', async t => {
+  {
+    const f = await retrievalFixture(t);
+    await configure(f);
+    const firstFact = 'The quarterly calibration is due in October.';
+    const secondFact = 'Use the blue meter.';
+    const a = await f.seed('First fragment', { body: firstFact, kind: 'fragment' });
+    const b = await f.seed('Second fragment', { body: secondFact, kind: 'fragment' });
+    const c = await f.seed('Recalled fragment', { body: 'Latest target', kind: 'fragment' });
+    const p = await f.createProject('first');
+    const q = await f.createProject('second');
+    await f.db.query('insert into page_project (page_id, project_id) values ($1, $2), ($3, $4)', [a, p, b, q]);
+    for (const id of [a, b]) await f.chunks(id, embeddingVector(1));
+    const before = await f.result('page/get', { id: a });
+    let combinedBody = `${firstFact}\n\n${secondFact}`;
+    mockModels(t, ({ context, messages }) => context?.stage === 'consolidate'
+      ? messages?.at(-1)?.role === 'user'
+        ? toolReply('write_file', { path: 'sections/combined.md', content: combinedBody }) : consolidation
+      : verdict({ tags: ['discard reviewer tag'] }));
+
+    await runTaskBatch(f.db, {}, signal(), new Date('2026-11-20T19:00:00Z'));
+    await runReviewBatch(f.db, {});
+    const target = await f.result('page/get', { id: a });
+    assert.ok(target.body.includes(firstFact));
+    assert.ok(target.body.includes(secondFact));
+    assert.ok(target.rev > before.rev);
+    assert.deepEqual(target.tags, ['combined']);
+    assert.deepEqual(target.projects, ['first', 'second']);
+    const absorbed = await f.mcp('read', { id: b });
+    assert.deepEqual([absorbed.status, absorbed.superseded_by?.id], ['archived', a]);
+
+    await f.db.query(`
+      insert into metric_page (time, name, labels, value)
+      values (public.time_bucket('1 hour', now()), 'page_recalls',
+        jsonb_build_object('tenant_id', $1::uuid, 'page_id', $2::uuid), 1)`, [f.user.tenant_id, c]);
+    combinedBody += '\n\nLatest target';
+    const second = await f.createTask({ kind: 'consolidate', page_ids: [a, c] });
+    await runTaskBatch(f.db, {}, signal(), beforeScan);
+    await runReviewBatch(f.db, {});
+    assert.equal((await f.taskItem(second.id)).draft.page.id, c);
+    assert.equal((await f.mcp('read', { id: b })).superseded_by?.id, c);
+  }
+
+  {
+    const f = await retrievalFixture(t);
+    let moving: { a: string; b: string } | undefined;
+    mockModels(t, async ({ context, messages }) => {
+      if (context?.stage === 'consolidate') {
+        return messages?.at(-1)?.role === 'user' ? writeConsolidation() : consolidation;
+      }
+      if (moving && context?.target === moving.a) {
+        await f.db.query('update page set rev = rev + 1 where id = $1', [moving.b]);
+      }
+      return verdict({ outcome: 'reject' });
+    });
+    async function group(label: string) {
+      const a = await f.seed(label + ' target', { body: 'The longest original' });
+      const b = await f.seed(label + ' absorbed', { body: 'Short' });
+      const task = await f.createTask({ kind: 'consolidate', page_ids: [a, b] });
+      await runTaskBatch(f.db, {}, signal(), beforeScan);
+      const { draft } = (await f.result('task/list', { kind: 'consolidate' })).items.find((item: { id: string }) => item.id === task.id);
+      return { a, b, taskId: task.id, draft: draft.id as string };
+    }
+    const overturned = await group('Overrule');
+    await runReviewBatch(f.db, {});
+    assert.equal((await f.result('draft/get', { id: overturned.draft })).state, 'rejected');
+    assert.equal((await f.result('task/summary', {})).rejected, 1);
+    await f.db.query('update page set rev = rev + 1 where id = $1', [overturned.a]);
+    const overrule = await f.post('draft/overrule', { id: overturned.draft, reason: 'Human overruled' });
+    assert.equal(overrule.statusCode, 409);
+    assert.equal(overrule.json().details.reason, 'publication_failed');
+    assert.equal((await f.result('draft/get', { id: overturned.draft })).state, 'rejected');
+    assert.deepEqual(await f.db.one('select state, cooldown_until from task where id = $1', [overturned.taskId]),
+      { state: 'queued', cooldown_until: null });
+    assert.equal((await f.result('task/summary', {})).rejected, 1);
+
+    const duringReview = await group('During review');
+    moving = duringReview;
+    await runReviewBatch(f.db, {});
+    const conflict = await f.result('draft/get', { id: duringReview.draft });
+    assert.equal(conflict.state, 'rejected');
+    assert.equal(conflict.decision.reason, 'conflict');
+
+    const direct = await group('Human');
+    await f.db.query('update page set rev = rev + 1 where id = $1', [direct.b]);
+    const approval = await f.result('draft/approve', { id: direct.draft, reason: 'Human approved' });
+    assert.equal(approval.state, 'rejected');
+    assert.equal(approval.decision.reason, 'conflict');
+  }
+});
+
+test('置顶整理通过审核后保留置顶，混合组无法发布', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const target = await f.seed('Pinned target', { kind: 'rule', body: 'The longest original' });
+  const absorbed = await f.seed('Pinned absorbed', { kind: 'rule', body: 'Short' });
+  const mixedTarget = await f.seed('Mixed target', { kind: 'rule', body: 'The longest original' });
+  const mixedAbsorbed = await f.seed('Mixed absorbed', { kind: 'rule', body: 'Short' });
+  for (const id of [target, absorbed]) await f.chunks(id, embeddingVector(1, 0));
+  for (const id of [mixedTarget, mixedAbsorbed]) await f.chunks(id, embeddingVector(0, 1));
+  mockModels(t, ({ context, messages }) => context?.stage === 'consolidate'
+    ? messages?.at(-1)?.role === 'user' ? writeConsolidation() : consolidation
+    : verdict());
+
+  await runTaskBatch(f.db, {}, signal(), new Date('2026-11-20T19:00:00Z'));
+  const draftFor = async (page: string) => (await f.db.one<{ id: string }>(`
+    select id from draft where op = 'consolidate' and target_page_id = $1`, [page]))!.id;
+  const pinned = await draftFor(target);
+  const mixed = await draftFor(mixedTarget);
+
+  // Keep the revision current so the approval tests the member kind check.
+  await f.db.query("update page set kind = 'knowledge' where id = $1", [mixedAbsorbed]);
+  const rejected = await f.result('draft/approve', { id: mixed, reason: 'Human approved' });
+  assert.equal(rejected.state, 'rejected');
+  assert.equal(rejected.decision.reason, 'conflict');
+
+  await runReviewBatch(f.db, {});
+  const draft = await f.result('draft/get', { id: pinned });
+  assert.deepEqual([draft.state, draft.proposed.kind,
+    (await f.result('page/get', { id: target })).kind, (await f.result('page/get', { id: absorbed })).status],
+  ['approved', 'rule', 'rule', 'archived']);
+});
+
+test('tenant scan runs once per day and reports only visible tasks', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const a = await f.seed('Short fragment', { body: 'A', tags: ['one', 'two'], kind: 'fragment' });
+  const b = await f.seed('Near knowledge', { body: 'B', tags: ['one', 'two'] });
+  const c = await f.seed('Old model', { body: 'C' });
+  const h = await f.seed('Hidden from reader', { body: 'D', space: f.destination, kind: 'fragment' });
+  const i = await f.seed('Hidden knowledge', { body: 'E', space: f.destination });
+  await f.chunks(a, embeddingVector(1));
+  await f.chunks(b, embeddingVector(0.7, Math.sqrt(1 - 0.7 ** 2)));
+  await f.chunks(c, embeddingVector(1), { model: 'old' });
+  await f.chunks(h, embeddingVector(1));
+  await f.chunks(i, embeddingVector(1));
+  const scan = (date: string) =>
+    scanConsolidation(f.db, {}, new Date(date), async () => assert.fail('Unexpected scan failure'), signal());
+  const calls = mockModels(t, () => assert.fail('Scan must not call a model'));
+  await scan('2026-11-20T17:59:00Z');
+  assert.equal((await f.result('task/summary', {})).last_scan_day, null);
+  await Promise.all([scan('2026-11-20T19:00:00Z'), scan('2026-11-20T20:00:00Z')]);
+  const summary = await f.result('task/summary', {}, f.readerKey);
+  assert.equal(summary.last_scan_day, '2026-11-20');
+  const visible = (await f.result('task/list', {}, f.readerKey)).items;
+  assert.deepEqual(visible.map(({ space }: { space: string }) => space), ['team:retrieval-tests']);
+  assert.equal((await f.result('task/list', {})).total, 2);
+  await scan('2026-11-20T21:00:00Z');
+  assert.equal((await f.result('task/list', {})).total, 2);
+  await scan('2026-11-21T21:00:00Z');
+  assert.equal((await f.result('task/summary', {}, f.readerKey)).last_scan_day, '2026-11-21');
+  assert.equal(calls.length, 0);
+});
+
+test('tenant scan submits a delete draft only for a stale unrecalled fragment and does not resubmit after rejection', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const a = await f.seed('Unrecalled fragment', { kind: 'fragment' });
+  const b = await f.seed('Recalled fragment', { kind: 'fragment' });
+  const c = await f.seed('Recent fragment', { kind: 'fragment' });
+  await f.chunks(a, embeddingVector(1, 0, 0));
+  await f.chunks(b, embeddingVector(0, 1, 0));
+  await f.chunks(c, embeddingVector(0, 0, 1));
+  const now = new Date('2026-11-20T19:00:00Z');
+  await f.db.query(`update page set updated_at = $1::timestamptz -
+    case when id = $2 then interval '5 days' else interval '31 days' end
+    where id = any($3::uuid[])`, [now, c, [a, b, c]]);
+  await f.db.query(`insert into metric_page (time, name, labels, value)
+    values (public.time_bucket('1 hour', $1::timestamptz - interval '1 day'), 'page_recalls',
+      jsonb_build_object('tenant_id', $2::uuid, 'page_id', $3::uuid), 1)`, [now, f.user.tenant_id, b]);
+  const scan = (date: Date) =>
+    scanConsolidation(f.db, {}, date, async () => assert.fail('Unexpected scan failure'), signal());
+  const drafts = () => f.db.query<{ id: string; target_page_id: string; base_rev: number; state: string }>(`
+    select id, target_page_id, base_rev, state from draft
+    where op = 'delete' and target_page_id = any($1::uuid[])`, [[a, b, c]]);
+
+  await scan(now);
+  const submitted = await drafts();
+  const page = await f.db.one<{ rev: number }>('select rev from page where id = $1', [a]);
+  assert.deepEqual(submitted.map(({ target_page_id, base_rev, state }) => ({ target_page_id, base_rev, state })),
+    [{ target_page_id: a, base_rev: page!.rev, state: 'pending' }]);
+
+  await f.db.query("update draft set state = 'rejected' where id = $1", [submitted[0].id]);
+  await scan(new Date('2026-11-21T19:00:00Z'));
+  assert.deepEqual(await drafts(), [{ ...submitted[0], state: 'rejected' }]);
+});
+
+test('tenant scan consolidates similar pinned pages and nominates a stale unrecalled pin once per revision', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const a = await f.seed('First similar pin', { kind: 'rule' });
+  const b = await f.seed('Second similar pin', { kind: 'rule' });
+  const stale = await f.seed('Unrecalled pin', { kind: 'rule' });
+  const recalled = await f.seed('Recalled pin', { kind: 'rule' });
+  for (const id of [a, b]) await f.chunks(id, embeddingVector(1, 0, 0));
+  await f.chunks(stale, embeddingVector(0, 1, 0));
+  await f.chunks(recalled, embeddingVector(0, 0, 1));
+  const now = new Date('2026-11-20T19:00:00Z');
+  await f.db.query(`update page set updated_at = $1::timestamptz - interval '91 days'
+    where id = any($2::uuid[])`, [now, [stale, recalled]]);
+  await f.db.query(`insert into metric_page (time, name, labels, value)
+    values (public.time_bucket('1 hour', $1::timestamptz - interval '60 days'), 'page_recalls',
+      jsonb_build_object('tenant_id', $2::uuid, 'page_id', $3::uuid), 1)`, [now, f.user.tenant_id, recalled]);
+  const scan = (date: Date) =>
+    scanConsolidation(f.db, {}, date, async () => assert.fail('Unexpected scan failure'), signal());
+  const drafts = () => f.db.query<{ id: string; target_page_id: string; base_rev: number; proposed: { kind: string }; state: string }>(`
+    select id, target_page_id, base_rev, proposed, state from draft
+    where op = 'update' and target_page_id = any($1::uuid[])`, [[stale, recalled]]);
+
+  await scan(now);
+  assert.deepEqual(await f.db.query("select page_ids from task where kind = 'consolidate'"), [{ page_ids: [a, b].sort() }]);
+  const submitted = await drafts();
+  const page = await f.db.one<{ rev: number }>('select rev from page where id = $1', [stale]);
+  assert.deepEqual(submitted.map(({ target_page_id, base_rev, proposed, state }) => ({ target_page_id, base_rev, proposed, state })),
+    [{ target_page_id: stale, base_rev: page!.rev, proposed: { kind: 'knowledge' }, state: 'pending' }]);
+
+  await f.db.query("update draft set state = 'rejected' where id = $1", [submitted[0].id]);
+  await scan(new Date('2026-11-21T19:00:00Z'));
+  assert.deepEqual(await drafts(), [{ ...submitted[0], state: 'rejected' }]);
+});
+
+test('cooldown is versioned and blocks system enqueue, with a manual override', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const a = await f.seed('Knowledge A', { body: 'A' });
+  const b = await f.seed('Fragment B', { body: 'B', kind: 'fragment' });
+  for (const id of [a, b]) await f.chunks(id, embeddingVector(1));
+  mockModels(t, () => ({ no_change: true, reason: 'Independent subjects' }));
+  const original = await f.createTask({ kind: 'consolidate', page_ids: [a, b] });
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  const finished = (await f.result('task/list', { state: 'done' })).items[0];
+  assert.equal(finished.id, original.id);
+  assert.deepEqual(finished.result, { no_change: true, reason: 'Independent subjects' });
+  const cooldown = (await f.db.one<{ cooldown_until: Date }>('select cooldown_until from task where id = $1', [finished.id]))!.cooldown_until;
+  assert.ok(cooldown.getTime() >= Date.now() + 6 * 86_400_000 && cooldown.getTime() <= Date.now() + 7 * 86_400_000);
+  const scan = (date: string) => scanConsolidation(f.db, {}, new Date(date),
+    async () => assert.fail('Unexpected scan failure'), signal());
+  await scan('2026-11-20T19:00:00Z');
+  assert.equal((await f.result('task/list', {})).total, 1);
+  const override = await f.createTask({ kind: 'consolidate', page_ids: [a, b] });
+  assert.notEqual(override.id, original.id);
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  await f.db.query('update page set rev = 2, embedding_rev = 2 where id = $1', [a]);
+  await scan('2026-11-21T19:00:00Z');
+  assert.equal((await f.result('task/list', { state: 'queued' })).total, 1);
+});
+
+
+test('unused is restricted to scan drafts and rechecks recalls at publication', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const scanned = await f.seed('Unrecalled task marker', { kind: 'fragment', body: 'A long-unrecalled fragment' });
+  await f.db.query("update page set updated_at = now() - interval '31 days' where id = $1", [scanned]);
+  await scanConsolidation(f.db, { CONSOLIDATE_SCAN_HOUR_UTC: '0' }, new Date(),
+    async () => assert.fail('Unexpected scan failure'), signal());
+  const scanDraft = await f.db.one<{ id: string }>('select id from draft where target_page_id = $1', [scanned]);
+  assert.ok(scanDraft);
+  const manual = await f.seed('Manual unused marker', { kind: 'fragment' });
+  const manualDraft = await f.result('draft/submit',
+    { op: 'delete', target_page_id: manual, base_rev: 1 }, f.agentKey);
+  mockModels(t, async ({ context }) => {
+    if (context?.target?.id === scanned) {
+      const { request_id } = await f.mcp('query', { q: 'Unrecalled task marker' });
+      await f.log(request_id);
+    }
+    if (context?.draft?.op === 'delete') return verdict({ basis: 'unused' });
+  });
+  await runReviewBatch(f.db, {});
+  const stale = await f.result('draft/get', { id: scanDraft.id });
+  const unsupported = await f.result('draft/get', { id: manualDraft.draft_id });
+  assert.deepEqual([stale.state, stale.decision.reason, unsupported.state], ['rejected', 'unused_stale', 'rejected']);
+  assert.deepEqual(await f.db.query('select distinct status from page where id = any($1::uuid[])', [[scanned, manual]]),
+    [{ status: 'active' }]);
+});
+
+test('revoked review context hides the original reason in audit, tasks and curator retries', async t => {
+  const f = await retrievalFixture(t);
+  const a = await f.seed('Consolidation target', { body: 'The target body' });
+  const b = await f.seed('Consolidation original', { body: 'Original' });
+  const evidence = await f.seed('Restricted evidence', { body: 'Confidential reason', space: f.destination });
+  const rejectedReason = 'Confidential reason';
+  let previousRejection: string | undefined;
+  mockModels(t, ({ context, messages }) => {
+    if (context?.stage === 'consolidate') {
+      if (context.previous_rejection !== undefined) {
+        previousRejection = context.previous_rejection;
+        return { no_change: true, reason: 'Keep both pages' };
+      }
+      return messages?.at(-1)?.role === 'user' ? writeConsolidation() : consolidation;
+    }
+    if (context?.stage === 'review') {
+      if (messages?.at(-1)?.role === 'user') return toolReply('read', { id: evidence });
+      return verdict({ outcome: 'reject', reason: rejectedReason });
+    }
+  });
+  const payload = { kind: 'consolidate', page_ids: [a, b] };
+  const original = await f.createTask(payload);
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  await runReviewBatch(f.db, {});
+  const { draft } = await f.taskItem(original.id);
+  assert.equal(draft.reason, rejectedReason);
+  await f.db.query("delete from space_grant where space_id = $1 and principal_type = 'user' and principal_id = $2",
+    [f.destination, f.user.id]);
+
+  const { items } = await f.result('log/list', {
+    stream: 'audit', type: 'draft_decided', from: new Date(Date.now() - 60_000).toISOString(),
+    to: new Date(Date.now() + 60_000).toISOString()
+  });
+  const audit = items.find((item: { subject_id: string }) => item.subject_id === draft.id);
+  const task = await f.taskItem(original.id);
+  await f.createTask(payload);
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  assert.deepEqual([audit?.fields.reason, task.draft.reason, previousRejection],
+    Array(3).fill('review_context_not_visible'));
+});

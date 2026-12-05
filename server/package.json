@@ -1,0 +1,35 @@
+{
+  "name": "x2-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "26.x"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/main.ts",
+    "migrate": "node --env-file-if-exists=.env src/shared/migrate.ts",
+    "key:create": "node --env-file-if-exists=.env scripts/create-key.ts",
+    "user:create": "node --env-file-if-exists=.env scripts/create-user.ts",
+    "tenant:set-automation-user": "node --env-file-if-exists=.env scripts/set-automation-user.ts",
+    "agent:create": "node --env-file-if-exists=.env scripts/create-agent.ts",
+    "test": "node --test 'test/**/*.test.ts'",
+    "lint": "npm run typecheck && node scripts/check-deps.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@node-rs/jieba": "^2.0.4",
+    "bcryptjs": "^3.0.3",
+    "fastify": "^5.12.8",
+    "openai": "^7.66.0",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.0.2"
+  }
+}

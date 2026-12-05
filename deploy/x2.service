@@ -1,0 +1,21 @@
+[Unit]
+Description=x2 server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=x2
+Group=x2
+WorkingDirectory=/opt/x2/server
+EnvironmentFile=/etc/x2/x2.env
+ExecStart=/usr/bin/node src/main.ts
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

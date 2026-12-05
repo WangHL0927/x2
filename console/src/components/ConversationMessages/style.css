@@ -1,0 +1,8 @@
+.conversation-messages {
+  overflow-wrap: anywhere;
+}
+
+.chat-tool-result {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

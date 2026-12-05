@@ -1,0 +1,340 @@
+@import "tailwindcss";
+
+:root {
+  --app-reading-width: 72ch;
+  --app-diff-height: 32rem;
+  --app-select-width: 9rem;
+  --app-select-wide: 14rem;
+}
+
+.app-root {
+  --app-space: var(--ant-padding-lg);
+  --app-space-md: var(--ant-padding);
+  --app-space-sm: var(--ant-padding-sm);
+  --app-space-xs: var(--ant-padding-xs);
+  --app-section-title-size: var(--ant-font-size-lg);
+  --app-section-title-line: 24px;
+  --app-reading-line: 26px;
+  --app-layout-background: linear-gradient(
+    var(--ant-color-bg-container),
+    var(--ant-color-bg-layout) 28%
+  );
+  min-block-size: 100dvh;
+  background: var(--ant-color-bg-layout);
+}
+
+body {
+  margin: 0;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+.app-account-button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.app-account-name {
+  display: inline-block;
+  max-inline-size: var(--app-select-width);
+  overflow: hidden;
+  vertical-align: middle;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.login-screen {
+  min-block-size: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--app-layout-background);
+}
+
+/* The session check reuses the login backdrop with only a spinner or an error inside. */
+.login-screen:not(:has(.login-main)) {
+  display: grid;
+  place-items: center;
+  padding: var(--app-space);
+}
+
+.login-main {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  padding-block: var(--app-space);
+}
+
+.login-message {
+  margin-block-end: var(--app-space);
+}
+
+.app-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--app-space-md);
+  min-inline-size: 0;
+}
+
+.app-section-title {
+  margin-block: 0;
+  font-size: var(--app-section-title-size);
+  line-height: var(--app-section-title-line);
+  font-weight: var(--ant-font-weight-strong);
+}
+
+.app-section-compact-header {
+  padding-block: var(--app-space-sm);
+}
+
+.app-select {
+  min-inline-size: var(--app-select-width);
+}
+
+.app-select-wide {
+  min-inline-size: var(--app-select-wide);
+}
+
+/* Filter dropdowns sit in grid cells; cap them so they do not stretch across the cell. */
+.app-filter-select {
+  max-inline-size: var(--app-select-wide);
+}
+
+.app-meta {
+  color: var(--ant-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.app-memory-title {
+  overflow-wrap: anywhere;
+}
+
+.app-memory-summary {
+  margin-block-end: 0;
+}
+
+.app-draft-evidence {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-draft-record-title {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-doc {
+  overflow-wrap: anywhere;
+}
+
+.app-doc-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.app-doc-title-tags {
+  display: block;
+}
+
+.app-secret,
+.app-agent-drawer-title {
+  overflow-wrap: anywhere;
+}
+
+.app-pre,
+.app-diff {
+  background: var(--ant-color-fill-quaternary);
+  padding: var(--app-space-sm);
+  border-radius: var(--ant-border-radius);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.app-diff {
+  max-block-size: var(--app-diff-height);
+  overflow: auto;
+}
+
+.app-diff del,
+.app-diff ins {
+  display: block;
+  text-decoration: none;
+}
+
+.app-diff ins {
+  background: var(--ant-color-success-bg);
+  color: var(--ant-color-success-text);
+}
+
+.app-diff del {
+  background: var(--ant-color-error-bg);
+  color: var(--ant-color-error-text);
+}
+
+.app-diff > span {
+  display: block;
+}
+
+.app-markdown {
+  max-inline-size: var(--app-reading-width);
+  color: var(--ant-color-text);
+  font-size: var(--app-section-title-size);
+  line-height: var(--app-reading-line);
+  overflow-wrap: anywhere;
+}
+
+.app-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: var(--ant-font-weight-strong);
+  margin-block: var(--app-space-md) var(--app-space-xs);
+  line-height: var(--ant-line-height-heading-3);
+}
+
+.app-markdown > :first-child {
+  margin-block-start: 0;
+}
+
+.app-markdown > :last-child {
+  margin-block-end: 0;
+}
+
+.app-markdown h1 {
+  font-size: var(--ant-font-size-heading-3);
+}
+
+.app-markdown h2 {
+  font-size: var(--ant-font-size-heading-4);
+}
+
+.app-markdown h3 {
+  font-size: var(--ant-font-size-heading-5);
+}
+
+.app-markdown :is(p, ul, ol, pre, blockquote, table) {
+  margin-block-end: var(--app-space-sm);
+}
+
+.app-markdown :is(ul, ol) {
+  padding-inline-start: var(--app-space);
+}
+
+.app-markdown li :is(ul, ol) {
+  margin-block-end: 0;
+}
+
+.app-markdown ul {
+  list-style: disc;
+}
+
+.app-markdown ol {
+  list-style: decimal;
+}
+
+.app-markdown :is(pre, blockquote) {
+  background: var(--ant-color-fill-quaternary);
+  padding: var(--app-space-sm);
+  border-radius: var(--ant-border-radius);
+}
+
+.app-markdown blockquote {
+  border-inline-start: var(--ant-line-width-bold) solid var(--ant-color-border);
+  color: var(--ant-color-text-secondary);
+}
+
+.app-markdown blockquote > :last-child {
+  margin-block-end: 0;
+}
+
+.app-markdown :not(pre) > code {
+  padding-inline: var(--ant-padding-xxs);
+  border-radius: var(--ant-border-radius-sm);
+  background: var(--ant-color-fill-tertiary);
+}
+
+.app-markdown table {
+  display: block;
+  overflow-x: auto;
+}
+
+.app-markdown :is(th, td) {
+  border: var(--ant-line-width) solid var(--ant-color-border-secondary);
+  padding: var(--app-space-xs) var(--app-space-sm);
+}
+
+.app-markdown th {
+  background: var(--ant-color-fill-quaternary);
+  text-align: start;
+}
+
+.app-markdown pre {
+  overflow: auto;
+}
+
+.app-markdown a {
+  color: var(--ant-color-link);
+  text-decoration: underline;
+}
+
+.app-results {
+  display: grid;
+  gap: var(--app-space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-results li + li {
+  border-block-start: var(--ant-line-width) solid var(--ant-color-border-secondary);
+  padding-block-start: var(--app-space-sm);
+}
+
+@media (max-width: 32rem) {
+  .app-account-name {
+    display: none;
+  }
+}
+
+.app-status-figure {
+  margin: 0;
+  min-width: 0;
+}
+
+.app-consolidate-comparison {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(min(18rem, 85vw), 1fr);
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  align-items: start;
+}
+
+@media (min-width: 992px) {
+  .conversation-replay-side {
+    position: sticky;
+    top: 16px;
+  }
+}
+
+/* ProList keeps the title block at its natural width; let long titles wrap instead of overflowing. */
+.app-memory-list .ant-pro-list-row-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+/* On phones the project and time line moves below the title instead of squeezing it. */
+@media (max-width: 575px) {
+  .app-memory-list .ant-pro-list-item-main {
+    flex-wrap: wrap;
+  }
+
+  .app-memory-list .ant-pro-list-item-main > .ant-pro-list-row-header,
+  .app-memory-list .ant-pro-list-item-main > .ant-pro-list-item-extra {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+  }
+}

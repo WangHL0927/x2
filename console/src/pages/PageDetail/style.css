@@ -1,0 +1,3 @@
+.app-doc-body {
+  --app-reading-width: calc(46 * var(--app-section-title-size));
+}

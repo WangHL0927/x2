@@ -1,0 +1,69 @@
+.app-range-toolbar {
+  max-inline-size: min(100%, calc(100vw - 2 * var(--ant-padding)));
+  min-inline-size: 0;
+}
+
+.app-range-group,
+.app-range-button {
+  min-inline-size: 0;
+}
+
+.app-range-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-range-panel {
+  box-sizing: border-box;
+  inline-size: min(34rem, calc(100vw - 2 * var(--ant-padding)));
+  padding: var(--ant-padding);
+  background: var(--ant-color-bg-elevated);
+  border-radius: var(--ant-border-radius-lg);
+  box-shadow: var(--ant-box-shadow-secondary);
+}
+
+.app-range-panel-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ant-margin);
+  margin-block-end: var(--ant-margin-sm);
+}
+
+/* Inside the dropdown, antd styles the menu as a popup; flatten it into the panel. */
+.app-range-menu.app-range-menu {
+  max-block-size: 20rem;
+  overflow-y: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.app-range-menu-item.app-range-menu-item {
+  box-sizing: border-box;
+  block-size: var(--ant-control-height);
+  margin: 0;
+  inline-size: 100%;
+  padding-block: 0;
+  line-height: var(--ant-control-height);
+}
+
+.app-range-calendar {
+  flex: none;
+  inline-size: var(--ant-control-height);
+  padding-inline: var(--ant-padding-xs);
+}
+
+.app-range-calendar-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+@media (max-width: 575px) {
+  .app-range-panel-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
