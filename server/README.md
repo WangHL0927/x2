@@ -57,7 +57,8 @@ npm test
 
 `prompts/` 下的文件在运行时加载：
 
-- `intake.md`：入库标准，端侧 skill 与审核共用。
+- `intake-procedure.md`：通过 MCP `intake_standard` 提供的草稿提交流程。
+- `intake.md`：入库标准，供 MCP `intake_standard` 和服务端审核共用。
 - `review.md`：审核草稿。
 - `revise.md`：修订草稿。
 - `merge.md`：合并正文。

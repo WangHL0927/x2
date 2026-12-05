@@ -6,7 +6,6 @@
 
 ```text
  Claude Code / Codex                         浏览器
-  ├─ x2-intake skill                           │
   └─ 本机 hook（clients/）                     │ cookie 会话
         │ MCP（Bearer key）                     │
         ▼                                       ▼
@@ -27,7 +26,7 @@
 | server | `server/` | Fastify 提供 HTTP API 和 MCP；同一进程内运行审核、向量索引、任务队列和指标循环，并提供流式对话。所有写入都经过 server |
 | 数据库 | PostgreSQL + TimescaleDB + pgvector | 唯一的事实来源，结构见 `server/migrations/` |
 | console | `console/` | 静态单页应用，通过 `/v1` 访问 server |
-| 客户端 | `clients/` | 为 Claude Code 和 Codex 安装入库 skill 与本机 hook，hook 不联网、不调用模型 |
+| 客户端 | `clients/` | 为 Claude Code 和 Codex 安装本机 hook 与可选的入库路由块，hook 不联网、不调用模型 |
 | 部署模板 | `deploy/` | systemd、nginx 和环境变量模板 |
 
 ### server 代码结构
@@ -71,7 +70,7 @@
 
 ## 读取流程
 
-- MCP `server/discover` 下发固定的查询、读取和入库指引，入库标准由 `x2-intake` skill 携带。置顶不在开局下发，查询命中时单独返回。
+- MCP `server/discover` 下发固定的查询、读取和入库指引，会话首次提交前通过 `intake_standard` 获取提交流程和入库标准。置顶不在开局下发，查询命中时单独返回。
 - `query` 在可见空间内检索。应用侧归一化、切词后匹配标签与标题，向量路按页取最相似的分片。两路在筛选后各取前 50 页并按 RRF 融合。console 可按项目筛选，项目只来自提交者显式填写。
 - `read` 按 ID 读取当前页并支持按字符续读。服务端按草稿可见性展示来源。console 还读取证据和页级反馈。
 - 被并入的页仍可按 ID 读取。可见时返回并入目标，归档页正文与读取归属保持在原 ID。查询和浏览只返回有效页。
@@ -104,8 +103,3 @@
 - 用户管理自己负责的外部 agent：创建、授权、设置默认空间、签发和吊销 key。
 
 当前模型见 [存储与记忆模型](decisions/01-storage-and-memory-model.md)和[空间、权限与项目](decisions/02-spaces-and-access.md)。
-
-## 尚未实现
-
-- 通用页间关系（冲突、依赖链接）和团队成员关系。
-- agent 协作层：运行环境、任务、控制权交接、agent 之间的消息和通知，见[路线图](06-roadmap.md#阶段二agent-协作)。

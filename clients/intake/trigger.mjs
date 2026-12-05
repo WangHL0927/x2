@@ -31,7 +31,7 @@ const FEEDBACK_PRIORITY = { query: 1, read: 2 };
 const HOOK_DEADLINE = performance.now() + 1_700;
 const scanDeadline = () => Math.min(performance.now() + TRANSCRIPT_SCAN_MS, HOOK_DEADLINE);
 const STATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
-const STOP_REASON = '按 x2-intake 检查自上次检查以来的对话：有符合入库标准的内容就提交草案。无论是否提交，最后只输出一个零宽空格（U+200B），不输出其他任何文字。';
+const STOP_REASON = '按 x2 入库标准（本会话还没读过就先调用 intake_standard）检查自上次检查以来的对话：有符合入库标准的内容就提交草稿。无论是否提交，最后只输出一个零宽空格（U+200B），不输出其他任何文字。';
 const TURN_SCAN_BYTES = 512 * 1024;
 const CODEX_CALLS = ['function_call', 'custom_tool_call', 'mcp_tool_call'];
 const CODEX_OUTPUTS = ['function_call_output', 'custom_tool_call_output', 'mcp_tool_call_output'];

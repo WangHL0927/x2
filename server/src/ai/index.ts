@@ -5,7 +5,7 @@ export { RunBudget, RunBudgetError, runBudgetReasons } from './run-budget.ts';
 export type { ChunkText } from './chunking.ts';
 export { EmbeddingError, chunkEmbeddingInput, embeddingBatchSize, loadEmbedding } from './embedding.ts';
 export type { Embedding } from './embedding.ts';
-export { readIntake } from './intake.ts';
+export { readIntakeInstructions } from './intake.ts';
 export { recordModelUsage } from './model-usage.ts';
 export type { ModelUsage } from './model-usage.ts';
 export { curatorTools, loadCurator, loadReviewer, loadTagger,

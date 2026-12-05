@@ -1,6 +1,6 @@
 import { productName } from './shared/index.ts';
 import { readFileSync } from 'node:fs';
-import { readIntake } from './ai/index.ts';
+import { readIntakeInstructions } from './ai/index.ts';
 import { createMcpHandler, Server } from '@modelcontextprotocol/server';
 import type { Tool } from '@modelcontextprotocol/server';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -26,12 +26,12 @@ const tools = {
     schema: readInput, run: read
   },
   submit: {
-    description: 'Submit a draft under the intake standard. Without the intake skill, call `intake_standard` before the first submit in a session. Check draft_id in the receipt.',
+    description: 'Submit a draft under the intake standard. Call `intake_standard` once per session before the first submit. Check draft_id in the receipt.',
     schema: submitInput, run: submit
   },
   intake_standard: {
-    description: 'Return the current intake standard that the server reviewer applies to submitted drafts.',
-    schema: z.object({}), run: async () => ({ text: (await readIntake()).text })
+    description: 'Return how to submit drafts and the intake standard the server reviewer applies.',
+    schema: z.object({}), run: async () => ({ text: await readIntakeInstructions() })
   },
   feedback: { description: 'Record a batch of up to 50 feedback items. Use the request_id in the query or read result for relevance feedback. A note is optional.', schema: feedbackInput, run: feedback }
 };
@@ -43,7 +43,7 @@ const listedTools = Object.entries(tools).map(([name, tool]) => ({
 }));
 
 function initializeInstructions() {
-  return `${productName} is this user's shared memory across agents and machines. Before relying on past decisions, preferences, project conventions or earlier troubleshooting, call \`query\` and use \`read\` for full pages. Pinned results are the most important pages on their topic: read and follow them before acting. When submitting, follow the intake standard in the ${productName}-intake skill, or call \`intake_standard\` first if you do not have that skill.`;
+  return `${productName} is this user's shared memory across agents and machines. Before relying on past decisions, preferences, project conventions or earlier troubleshooting, call \`query\` and use \`read\` for full pages. Pinned results are the most important pages on their topic: read and follow them before acting. When submitting, call \`intake_standard\` once per session before the first \`submit\` and follow it.`;
 }
 
 export async function handleMcp(ctx: Context, req: FastifyRequest, reply: FastifyReply) {

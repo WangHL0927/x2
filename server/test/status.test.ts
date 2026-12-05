@@ -74,7 +74,7 @@ test('server/discover returns fixed instructions without pinned page titles', as
     insert into page (space_id, kind, title, body, updated_at)
     values ($1, 'rule', 'Global preference', 'Preference body', now() - interval '1 hour'),
       ($2, 'rule', 'Personal rule', 'Personal body', now() + interval '1 hour')`, [global, space]);
-  const expected = "x2 is this user's shared memory across agents and machines. Before relying on past decisions, preferences, project conventions or earlier troubleshooting, call `query` and use `read` for full pages. Pinned results are the most important pages on their topic: read and follow them before acting. When submitting, follow the intake standard in the x2-intake skill, or call `intake_standard` first if you do not have that skill.";
+  const expected = "x2 is this user's shared memory across agents and machines. Before relying on past decisions, preferences, project conventions or earlier troubleshooting, call `query` and use `read` for full pages. Pinned results are the most important pages on their topic: read and follow them before acting. When submitting, call `intake_standard` once per session before the first `submit` and follow it.";
   for (const token of [key, agentKey]) {
     const response = await mcp('server/discover', {}, token);
     assert.equal(response.statusCode, 200, response.body);

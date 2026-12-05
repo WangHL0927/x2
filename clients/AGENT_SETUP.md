@@ -30,7 +30,7 @@ bearer_token_env_var = "X2_API_KEY"
 
 只配置用户实际在用的那一个或两个宿主。
 
-## 2. 安装 skill 和 hook
+## 2. 安装 hook
 
 在本仓库根目录运行以下命令。按第 1 步配置的宿主选择 `--host claude`、`--host codex` 或 `--host all`。
 
@@ -38,7 +38,7 @@ bearer_token_env_var = "X2_API_KEY"
 node clients/install.mjs --global --host all --dry-run
 ```
 
-查看将要改动的文件。全局安装会在所选宿主的 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md` 或 `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` 写入一小段路由说明。其中任一待写入文件是软链、或明显归别人维护时，改用 `--no-route`（只装 hook、skill 和脚本）。确认后去掉 `--dry-run` 执行。
+查看将要改动的文件。全局安装会在所选宿主的 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md` 或 `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` 写入一小段路由说明。其中任一待写入文件是软链、或明显归别人维护时，改用 `--no-route`（只装 hook 和脚本）。确认后去掉 `--dry-run` 执行。
 
 ## 3. 验证
 

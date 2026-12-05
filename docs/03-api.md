@@ -261,7 +261,7 @@
 - 只改标签的更新返回 400 `tags_server_managed`。
 - 草稿还可指定 `space`、`projects`、`explicit`、`source_type`、`evidence` 和 `idempotency_key`。`projects` 接受项目小写名称。新建省略 `projects` 或新建与更新传空数组时，服务端在发布时关联租户的默认项目。更新省略 `projects` 时保留原归属。更新和删除省略 `space` 时，使用可见目标页所在空间。`evidence` 每项为 `{locator, snippet?, observed_at?}`。
 - `source_type` 为 `user_quote`、`tool_verified` 或 `agent_inference`，默认 `agent_inference`。服务端先校验权限、目标与版本，不合格的草稿直接驳回；合格草稿交模型审核。`explicit`、`source_type` 和证据只作为审核参考，不能直接放行。console 会话中的用户可传 `decide: "approve"`（须带 `reason`），在同一事务内提交并以人工身份批准发布，发布冲突返回 409 `publication_failed`，事务回滚。用 key 调用时该字段返回 400 `invalid_input`，`fields` 中的 `decide` 标为 `unsupported`。
-- MCP 另有只读工具 `intake_standard`，返回 `{text}`，即服务端审核员当前使用的入库标准；供没有安装 `x2-intake` skill 的客户端在提交前读取。
+- MCP 另有只读工具 `intake_standard`，返回 `{text}`，包含提交流程及服务端审核员当前使用的入库标准。每个会话在首次 `submit` 前调用一次。
 - REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试时，规范化后的提交内容相同则返回原草稿 ID，内容不同则报 `idempotency_key_reused`（REST 为 409）。
 - 服务端忽略草稿提交中的未知键，包括 `proposed` 和 `evidence` 条目里的未知键。缺少必填字段时返回 400 `invalid_input`，字段原因为 `required`。删除时传入 `proposed` 同样返回 400 `invalid_input`，`proposed` 标为 `unsupported`。
 - REST 与 MCP 提交的 `proposed.kind` 和审核修订的 `kind` 只接受 `rule`、`knowledge`。服务端发布时保留审核通过的 `rule`。其余页若发布后 `rev = 1` 且完整正文不足 300 个 Unicode 字符，写为 `fragment`，否则写为 `knowledge`。
@@ -317,14 +317,14 @@
 
 MCP 使用 Streamable HTTP `POST /mcp` 和 Bearer 鉴权，仅支持 `2026-07-28` 协议。`server/discover` 返回的服务版本来自 `server/package.json`，并下发以下固定 instructions。置顶页在查询命中时单独返回。
 
-> x2 is this user's shared memory across agents and machines. Before relying on past decisions, preferences, project conventions or earlier troubleshooting, call `query` and use `read` for full pages. Pinned results are the most important pages on their topic: read and follow them before acting. When submitting, follow the intake standard in the x2-intake skill, or call `intake_standard` first if you do not have that skill.
+> x2 is this user's shared memory across agents and machines. Before relying on past decisions, preferences, project conventions or earlier troubleshooting, call `query` and use `read` for full pages. Pinned results are the most important pages on their topic: read and follow them before acting. When submitting, call `intake_standard` once per session before the first `submit` and follow it.
 
 | 工具 | 参数与返回 |
 |---|---|
 | `query` | `{q?, spaces?, kind?, rows?}`，`rows` 默认 5，上限 50。返回 `{request_id, pinned, hits, browse?, degraded?}`。`browse` 和 `pinned` 的返回条件与 REST 相同。两个数组的元素形状相同，含 `id, rev, title, kind, space, projects, tags, snippet, snippet_heading?, updated_at` |
 | `read` | `{id, offset?, rev?}`。续读时带首次读到的 `rev`。返回当前页正文、`tags`、分页信息、`origin`、可见的 `superseded_by` 和结果 `request_id` |
 | `submit` | 与 REST 草稿提交共用字段、校验、权限和回执 |
-| `intake_standard` | `{}`，返回 `{text}`，即当前入库标准 |
+| `intake_standard` | `{}`，返回 `{text}`，包含提交流程及当前入库标准 |
 | `feedback` | 与 REST 共用批量反馈形状 |
 
 

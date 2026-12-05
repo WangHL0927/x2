@@ -1,10 +1,3 @@
----
-name: {{product}}-intake
-description: Submit durable project knowledge to {{product}} from the current conversation, including confirmed decisions or corrections, distinctive verified findings, and reusable project conventions.
----
-
-<!-- managed by the {{product}} intake installer -->
-
 # Submit a memory draft
 
 1. Before selecting drafts, privately list candidates in one pass through the current conversation. Cover user decisions and reasons, explicit user preferences, project-specific configuration or locations or commands, test results and hypotheses ruled out, unfinished or unverified work, and contradictions or later updates. Apply the intake standard below to the evidence in this conversation. If nothing qualifies, finish. Keep the checklist out of submissions and drafts. Dropped candidates need no explanation.
@@ -16,7 +9,3 @@ description: Submit durable project knowledge to {{product}} from the current co
 **Example to submit:** The project team confirmed in this turn that private test fixtures use localhost only. Capture the decision, when it applies, and where it was made.
 
 **Example to skip:** A generic Git command, an unverified diagnosis, or a meeting's temporary join link.
-
-# Intake standard
-
-{{intake}}
