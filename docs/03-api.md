@@ -1,9 +1,6 @@
 # API 契约
 
-- 设计依据见[存储与记忆模型](decisions/01-storage-and-memory-model.md)、[空间、权限与项目](decisions/02-spaces-and-access.md)、[入库与审核](decisions/03-intake-and-review.md)和[检索](decisions/04-retrieval.md)。表结构见 `server/migrations/`。
-- 技术栈：Node 26 + TypeScript（Node 原生类型剥离，不需要构建步骤）、Fastify、pg（node-postgres）、MCP 官方 TS SDK v2。
-- 命名：数据库列名、api 字段、代码里的行对象一律用 snake_case，不做驼峰转换。
-- 检索按标题、标签和正文分片向量召回。
+本文是 X2 的 HTTP 接口和 MCP 工具参考：先查响应格式、错误码与鉴权，再按功能查接口参数和结果。设计背景见[决策记录](decisions/README.md)，数据库结构见 `server/migrations/`。
 
 ## 响应格式
 

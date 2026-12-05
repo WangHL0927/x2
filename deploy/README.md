@@ -1,6 +1,6 @@
 # 部署
 
-你可以在一台 Linux 主机上部署 X2：用 systemd 运行 X2 server，用 nginx 对外提供服务。数据库可以使用托管 PostgreSQL，通过内网连接，也可以装在同一台服务器上。见[存储设计](../docs/decisions/01-storage-and-memory-model.md)。nginx 提供 console 的静态文件，并将 `/v1` 和 `/mcp` 反向代理到 server。
+本文介绍在单台 Linux 主机部署、升级和备份 X2：systemd 运行 server，nginx 提供 console 并代理 API。数据库可用内网托管 PostgreSQL 或安装在本机，见[存储设计](../docs/decisions/01-storage-and-memory-model.md)。
 
 本目录的文件：
 
@@ -44,7 +44,7 @@ sudo test -e /etc/x2/x2.env || sudo install -m 0640 -o root -g x2 ../deploy/x2.e
 sudo sh ../deploy/ensure-secret-key.sh
 ```
 
-编辑 `/etc/x2/x2.env`，至少填入 `DATABASE_URL`。`X2_SECRET_KEY` 由脚本生成，不要改。配置文件缺少 `X2_SECRET_KEY` 时，部署脚本会自动生成 32 字节随机数，按 base64 写入。脚本不会覆盖已有配置。请把主密钥和数据库备份一起妥善保管。恢复供应商密钥时需要当时使用的主密钥。
+编辑 `/etc/x2/x2.env`，至少填入 `DATABASE_URL`。脚本会生成缺失的 `X2_SECRET_KEY`，不会覆盖已有值；不要修改它，并与数据库备份一起保管，恢复供应商密钥时需要匹配的主密钥。
 
 构建 console 有两种方式。你可以在服务器的仓库根目录以可执行 `sudo` 的身份运行 `cd console && sudo -u x2 npm ci && sudo -u x2 npm run build`；也可以在开发机的仓库根目录运行下面的命令，构建后同步到主机的 `/opt/x2/console/dist`。同步时使用对 `/opt/x2` 有写权限的身份（如 root）：
 
@@ -55,7 +55,7 @@ rsync -a --delete dist/ <host>:/opt/x2/console/dist/
 
 ## 初始化
 
-初始化会迁移数据库并创建用户。数据库扩展和许可模式的检查见「准备」。日汇总和保留期清理由 X2 服务执行。
+初始化会迁移数据库并创建用户；数据库检查见「准备」。
 
 环境文件为 `root:x2`、`0640`。在服务器上以可执行 `sudo` 的身份运行下面的命令，从任意目录开始。这些命令都用 `sudo -u x2` 执行，不要直接查看环境文件。
 
@@ -107,7 +107,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ## 升级
 
-先停服并备份，再更新代码。备份点对应升级前的代码和库结构。
+先停服并备份，确保备份与升级前的代码和库结构对应。
 
 在服务器上以可执行 `sudo` 的身份从任意目录停服，并做逻辑备份（见下文「备份与恢复」）。同时保存匹配的 `X2_SECRET_KEY`，记下 `/opt/x2/REVISION` 里的升级前版本：
 

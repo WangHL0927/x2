@@ -1,6 +1,6 @@
 # X2 console
 
-X2 的 Web console：浏览和检索记忆、查看来源、审核草稿，管理项目和 agent，并与对话助手对话。技术栈与开发规范见 [docs/04-ui.md](../docs/04-ui.md)。
+X2 的 Web console 用于浏览记忆、审核草稿、管理配置和对话。本文列出开发与构建命令，页面规范见 [console UI 规范](../docs/04-ui.md)。
 
 ## 开发
 
