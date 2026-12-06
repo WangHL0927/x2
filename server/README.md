@@ -4,7 +4,7 @@
 
 ## 运行
 
-本机启动步骤见[根 README 的本机试用](../README.md#本机试用)。默认监听 `127.0.0.1:18787`，可用 `HOST`、`PORT` 修改。`npm start` 会加载本地未跟踪的 `.env`（如存在），可用变量见 [.env.example](.env.example)。
+本机启动步骤见[根 README 的开发模式](../README.md#开发模式)。默认监听 `127.0.0.1:18787`，可用 `HOST`、`PORT` 修改。`npm start` 会加载本地未跟踪的 `.env`（如存在），可用变量见 [.env.example](.env.example)。
 
 开发定位见[代码结构](AGENTS.md#结构)和[设计决策](../docs/decisions/README.md)。
 

@@ -1,0 +1,8 @@
+**/node_modules
+console/dist
+console/src/.umi*
+console/.turbopack
+.git
+**/.env
+**/.env.*
+!**/.env.example

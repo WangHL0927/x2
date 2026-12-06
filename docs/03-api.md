@@ -68,7 +68,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 - 无有效凭据返回 401。已认证但主体须为用户时返回 403 `user_required`，必须使用浏览器会话时返回 403 `session_required`。
 - 登录凭据无效统一返回 401，`details.reason = invalid_credentials`。同一 IP 或用户名在 15 分钟内累计 5 次失败，锁定 15 分钟，返回 429（`details.reason = login_rate_limit`），并给出 `details.retry_after_seconds` 和 `Retry-After`。计数保存在当前进程内存中。
 - 修改密码时，新密码须至少 12 个字符且至多 72 个 UTF-8 字节。当前密码错误返回 400，`details.reason = wrong_password`，并计入登录共用的 IP 和租户内用户名失败计数。触发锁定或处于锁定期间时返回相同的 429。改密成功后保留当前会话，删除该用户的其他会话。
-- 创建用户或 Agent、签发 key 和重置密码见[服务端命令](../server/README.md#命令)。本机启动见[本机试用](../README.md#本机试用)。
+- 创建用户或 Agent、签发 key 和重置密码见[服务端命令](../server/README.md#命令)。本机开发见[开发模式](../README.md#开发模式)。
 
 ## 租户、空间与项目
 
