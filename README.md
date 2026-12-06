@@ -1,53 +1,26 @@
 # X2
 
-自部署的 agent 共享记忆服务。
+X2 是自部署的共享记忆服务，让 Claude Code、Codex 等 agent 跨会话检索和读回记忆。
 
-[本机试用](#本机试用)（开发模式） · [Linux 单机部署](deploy/README.md)
+[本机试用](#本机试用)（开发模式） · [Linux 单机部署](deploy/README.md) · [接入 agent](#接入-agent) · [脚本与自写客户端](docs/03-api.md#调用示例)
 
-## 为什么
-
-同时用 Claude Code、Codex 等多个 agent 时，记忆各自独立：在一个 agent 里定下的约定、踩过的坑，换个 agent 还得重讲。X2 让它们共用一个记忆库，写入前先审核，避免重复、矛盾和过时的内容越积越多。
-
-## 怎么运作
-
-1. agent 通过 MCP 检索记忆。
-2. 出现决定、纠正等信号或累计一定轮数时，本机 hook 提醒 agent 按入库标准提交草稿。
-3. X2 在后台审核：校验权限和版本，再由模型对照已有记忆判断重复、冲突或合并，然后收录或驳回。
-4. 收录后，有权读取该空间的 agent 都能检索到。
-
-## 特点
-
-- **在会话里总结**：草稿由当前会话的 agent 当场整理。它有完整上下文，分得清用户确认的决定和试过就放弃的方案；也不必把对话再发给另一个模型总结，直接复用会话上下文和缓存，省 token。
-- **对照记忆库审核**：审核员把草稿和库里的相关页比对，重复的不收，可补充的并入已有页，矛盾或依据不足的驳回，记忆库保持精简、准确。见[入库与审核](docs/decisions/03-intake-and-review.md)。
+- **在会话里总结。** 草稿由当前会话的 agent 当场提炼：它有完整上下文，分得清确认的决定和试过就放弃的方案，总结更准；复用会话已有的上下文和缓存，不必把对话再发给另一个模型，省 token。[自动检查](clients/README.md#自动检查)
+- **对照记忆库审核。** 审核员把草稿和库里的相关页比对，重复的不收，可补充的并入已有页，矛盾或依据不足的驳回，记忆库保持精准。[入库与审核](docs/decisions/03-intake-and-review.md)
 
 ## 本机试用
 
 准备 Node 26、OpenSSL、psql、OpenAI 兼容的模型服务和[通过预检的空开发库](deploy/README.md#数据库预检)。开发库单独创建，[测试库命令](server/README.md#测试)仅作同镜像参考。
 
-首次从仓库根目录准备 server，随后在 `server/.env` 中填写开发库的 `DATABASE_URL`。
-
 ```sh
-cd server && npm ci && (
-  set -e
-  umask 077
-  cp -n .env.example .env
-  secret=$(openssl rand -base64 32)
-  sed -i.bak "s|^X2_SECRET_KEY=$|X2_SECRET_KEY=$secret|" .env
-  rm .env.bak
-)
-```
+# server（仓库根目录）
+cd server && npm ci
+cp .env.example .env                          # 填写开发库的 DATABASE_URL
+sed -i.bak "s|^X2_SECRET_KEY=$|X2_SECRET_KEY=$(openssl rand -base64 32)|" .env && rm .env.bak
+npm run migrate
+npm run user:create -- --name alice           # 从标准输入读密码，至少 12 个字符
+npm start
 
-在 `server/` 初始化并启动。替换示例用户名 `alice`，从标准输入提供至少 12 个字符的密码。
-
-```sh
-npm run migrate &&
-  npm run user:create -- --name alice &&
-  npm start
-```
-
-另开终端，从仓库根目录启动 console。
-
-```sh
+# console（另开终端，仓库根目录）
 cd console && npm ci && npm run dev
 ```
 
@@ -80,7 +53,7 @@ cd console && npm ci && npm run dev
 
 ## 参与开发
 
-见 [AGENTS.md](AGENTS.md)。变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+外部贡献先开 issue 讨论范围并商定测试清单，见[仓库硬约束](AGENTS.md#硬约束)。变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可证
 

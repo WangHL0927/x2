@@ -53,7 +53,7 @@ node clients/install.mjs --global --host codex --uninstall
 
 默认每六轮检查一次；至少两轮且上下文较上次检查增长 80,000 token 时也会检查。可用正整数环境变量 `X2_INTAKE_EVERY_TURNS` 和 `X2_INTAKE_CONTEXT_TOKENS` 调整阈值；设置 `X2_INTAKE_TRIGGER=off` 可关闭自动检查，不影响主动提交。
 
-hook 在宿主配置目录的 `x2-intake/state/` 按会话保存状态，出错时放行；卸载保留状态目录。hook 的具体识别和反馈处理见 `intake/trigger.mjs`。
+hook 在宿主配置目录的 `x2-intake/state/` 按会话保存状态，出错时放行；卸载保留状态目录。[代码结构](AGENTS.md#结构) · [接入决策](../docs/decisions/05-clients-and-mcp.md)
 
 ## 从旧版升级
 

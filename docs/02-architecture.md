@@ -5,26 +5,11 @@
 
 ## 组成
 
-```text
- Claude Code / Codex（本机 hook 提示检查）       浏览器
-        │ MCP（Bearer key）                      │ /v1（会话 cookie）
-        ▼                                        ▼
- ┌──────────────────── nginx（HTTPS）──────────────────┐
- │ /mcp、/v1 → X2 server        / → console 静态文件   │
- └──────┬──────────────────────────────────────────────┘
-        ▼
- ┌────── X2 server（单进程）───────────────────────────┐
- │ HTTP API · MCP · 审核 · 向量索引 · 任务 · 指标      │
- └──────┬─────────────────────────┬────────────────────┘
-        ▼                         ▼
-  PostgreSQL               模型端点（OpenAI 兼容 API）
-```
+- **Claude Code / Codex** 用 Bearer key 请求 `/mcp`，本机 hook 提示检查会话。[客户端接入](../clients/README.md)
+- **浏览器** 加载 console 静态文件，用会话 cookie 请求 `/v1`。
+- **nginx** 在单机部署中提供 HTTPS 和静态文件，将 `/mcp` 与 `/v1` 转发到 X2 server。[部署](../deploy/README.md)
+- **X2 server** 连接 PostgreSQL（含 TimescaleDB、pgvector）和配置的 OpenAI 兼容模型端点。审核员、整理员和对话助手在服务端运行，向量模型单独配置。
 
-宿主直接连接 MCP，本机 hook 负责提示 agent 检查会话。console 通过 `/v1` 访问相同的服务。
-[客户端接入](../clients/README.md) · [部署](../deploy/README.md)
-
-数据库保存草稿和正式页，使用 TimescaleDB 和 pgvector。
-审核员、整理员和 console 对话助手由服务端运行，向量模型单独配置。
 [存储](decisions/01-storage-and-memory-model.md) · [内置 agent](decisions/07-builtin-agents.md) · [模型供应商](decisions/08-model-providers.md)
 
 ## 写入流程

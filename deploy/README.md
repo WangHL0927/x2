@@ -68,11 +68,14 @@ sudo -u x2 /usr/bin/node -v
 
 编辑 `/etc/x2/x2.env`，填入通过预检的 `DATABASE_URL`。[主密钥脚本](ensure-secret-key.sh)会补齐缺失的 `X2_SECRET_KEY`，保留已有值。
 
-在服务器的 `/opt/x2/console` 中运行 `sudo -u x2 npm ci && sudo -u x2 npm run build`。也可从开发机仓库根目录构建并同步，将 `root@x2.example.com` 替换为对目标有写权限的 SSH 地址：
+在服务器的 `/opt/x2/console` 中运行 `sudo -u x2 npm ci && sudo -u x2 npm run build`。也可从开发机仓库根目录构建并同步，替换示例 SSH 地址。
 
 ```sh
-cd console && npm ci && npm run build &&
-  rsync -a --delete dist/ root@x2.example.com:/opt/x2/console/dist/
+cd console &&
+  npm ci &&
+  npm run build &&
+  rsync -a --delete dist/ \
+    root@x2.example.com:/opt/x2/console/dist/
 ```
 
 ## 初始化
@@ -81,8 +84,11 @@ cd console && npm ci && npm run build &&
 
 ```sh
 cd /opt/x2/server &&
-  sudo -u x2 sh -ec 'set -a; . /etc/x2/x2.env; set +a; npm run migrate' &&
-  sudo -u x2 sh -ec 'set -a; . /etc/x2/x2.env; set +a; npm run user:create -- --name alice'
+  sudo -u x2 sh -ec '
+    set -a; . /etc/x2/x2.env; set +a
+    npm run migrate
+    npm run user:create -- --name alice
+  '
 ```
 
 其他[服务端命令](../server/README.md#命令)沿用这个环境加载方式。
@@ -168,7 +174,10 @@ Git 更新或开发机投放后，从服务器任意目录执行。依赖已安�
 cd /opt/x2/server &&
   sudo -u x2 npm ci --omit=dev &&
   sudo sh /opt/x2/deploy/ensure-secret-key.sh &&
-  sudo -u x2 sh -ec 'set -a; . /etc/x2/x2.env; set +a; npm run migrate' &&
+  sudo -u x2 sh -ec '
+    set -a; . /etc/x2/x2.env; set +a
+    npm run migrate
+  ' &&
   sudo systemctl start x2
 ```
 
@@ -191,14 +200,17 @@ cd /opt/x2/server &&
 )
 ```
 
-主机停服备份后，在开发机替换 `export_dir` 为上一步打印的路径，替换 SSH 地址。`--delete` 会移除服务器端的 `.git`，该目录随后使用投放升级。
+主机停服备份后，在开发机替换 `export_dir` 为上一步打印的路径，设置 SSH 地址 `host`。`--delete` 会移除服务器端的 `.git`，该目录随后使用投放升级。
 
 ```sh
 export_dir=/tmp/x2-export.ABC123
-test -s "$export_dir/REVISION" && test -s "$export_dir/console/dist/index.html" &&
+host=root@x2.example.com
+test -s "$export_dir/REVISION" &&
+  test -s "$export_dir/console/dist/index.html" &&
   rsync -a --delete \
-    --exclude '/server/node_modules/' --exclude '/console/node_modules/' \
-    "$export_dir/" root@x2.example.com:/opt/x2/
+    --exclude '/server/node_modules/' \
+    --exclude '/console/node_modules/' \
+    "$export_dir/" "$host:/opt/x2/"
 ```
 
 在服务器运行 `sudo chown -R x2:x2 /opt/x2`，再执行[升级](#升级)中投放后的迁移和启动步骤。
@@ -225,16 +237,18 @@ test -s "$export_dir/REVISION" && test -s "$export_dir/console/dist/index.html" 
   set -C
   umask 077
   dump_file=x2-backup.dump
-  sudo -u x2 sh -ec 'set -a; . /etc/x2/x2.env; set +a; exec pg_dump -Fc "$DATABASE_URL"' \
-    >"$dump_file"
+  sudo -u x2 sh -ec '
+    set -a; . /etc/x2/x2.env; set +a
+    exec pg_dump -Fc "$DATABASE_URL"
+  ' >"$dump_file"
 )
 ```
 
 ### 恢复到新库
 
-1. 停止 X2。准备空的新库及与备份匹配的扩展和主密钥。核对备份所需的对象角色，以及导入角色和应用角色在新库中的权限。
-2. 为下列命令设置 `TARGET_DATABASE_URL`（以有权执行恢复的角色连接新库），替换 `dump_file`。先核对目标库名和角色。导入出错即停止，排查后重建空目标库再执行，服务连接串保持原值。
-3. 用应用角色连新库验证数据和权限。将 `/etc/x2/x2.env` 的 `DATABASE_URL` 改为该连接地址，恢复匹配的 `X2_SECRET_KEY` 后启动。按[检查](#检查)核对服务，读回恢复的数据并在「设置 › 模型供应商」测试连接。
+停止 X2。准备空的新库及与备份匹配的扩展和主密钥。核对备份所需的对象角色，以及导入角色和应用角色在新库中的权限。
+
+为下列命令设置 `TARGET_DATABASE_URL`（以有权执行恢复的角色连接新库），替换 `dump_file`。先核对目标库名和角色。导入出错即停止，排查后重建空目标库再执行，服务连接串保持原值。
 
 ```sh
 (
@@ -249,3 +263,5 @@ test -s "$export_dir/REVISION" && test -s "$export_dir/console/dist/index.html" 
     -c 'SELECT timescaledb_post_restore();'
 )
 ```
+
+用应用角色连新库验证数据和权限。将 `/etc/x2/x2.env` 的 `DATABASE_URL` 改为该连接地址，恢复匹配的 `X2_SECRET_KEY` 后启动。按[检查](#检查)核对服务，读回恢复的数据并在「设置 › 模型供应商」测试连接。
