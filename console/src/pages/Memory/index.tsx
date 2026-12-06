@@ -16,9 +16,6 @@ import {
   Tag,
   Typography
 } from 'antd'
-import dayjs from 'dayjs'
-import 'dayjs/locale/zh-cn'
-import relativeTime from 'dayjs/plugin/relativeTime'
 import { useEffect, useState } from 'react'
 import { useProjects, useSpaces } from '@/api/catalog'
 import { post } from '@/api/client'
@@ -32,10 +29,8 @@ import QueryError from '@/components/QueryError'
 import { TaskCreated, TaskError } from '@/components/TaskNotice'
 import { formatSpace } from '@/labels'
 import { type Kind, semanticLabels } from '@/semantics'
-import { formatDay } from '@/utils/datetime'
+import { formatDay, formatRelativeTime } from '@/utils/datetime'
 import MarkdownSnippet from './MarkdownSnippet'
-
-dayjs.extend(relativeTime)
 
 type GroupHeading = { heading: string }
 
@@ -54,7 +49,7 @@ function summary(snippet: string) {
 }
 
 const Memory: React.FC = () => {
-  const { formatMessage } = useIntl()
+  const { formatMessage, locale } = useIntl()
   const narrow = !Grid.useBreakpoint().sm
   const [params, setParams] = useSearchParams()
   const detailSearch = params.size ? `?${new URLSearchParams({ from: params.toString() })}` : ''
@@ -381,7 +376,7 @@ const Memory: React.FC = () => {
                     {[
                       ...hit.projects,
                       ...(hit.space === ownSpace ? [] : [formatSpace(hit.space, formatMessage)]),
-                      dayjs(hit.updated_at).locale('zh-cn').fromNow()
+                      formatRelativeTime(hit.updated_at, locale)
                     ].join(' · ')}
                   </Typography.Text>
                 )

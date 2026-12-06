@@ -1,6 +1,12 @@
 import { ApiError, type ErrorObject, post } from './client'
 import type { Page, QualityFeedbackType, TagState } from './types'
 
+export class PageChangedWhileReadingError extends ApiError {
+  constructor() {
+    super('The page was updated while loading', 409)
+  }
+}
+
 export async function getPage(id: string, signal?: AbortSignal) {
   const { result: page } = await post<Page>('/page/get', { id }, signal)
   if (page.next_offset === null) return page
@@ -13,7 +19,7 @@ export async function getPage(id: string, signal?: AbortSignal) {
       { id, offset },
       signal
     )
-    if (chunk.rev !== page.rev) throw new ApiError('读取期间页面已更新，请重试。', 409)
+    if (chunk.rev !== page.rev) throw new PageChangedWhileReadingError()
     chunks.push(chunk.body)
     offset = chunk.next_offset
   }

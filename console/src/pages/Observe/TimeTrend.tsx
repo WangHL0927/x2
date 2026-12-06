@@ -77,7 +77,7 @@ const TimeTrend: React.FC<Props> = ({
   zeroText,
   configure
 }) => {
-  const { formatMessage, formatNumber } = useIntl()
+  const { formatMessage, formatNumber, locale } = useIntl()
   const { mode } = useTheme()
   const missing = formatMessage({ id: 'status.noData' })
   const formatValue = (value: number) =>
@@ -105,6 +105,7 @@ const TimeTrend: React.FC<Props> = ({
     series,
     token: chartTokens[mode],
     bucket,
+    locale,
     timeZone,
     percent,
     stack,
@@ -133,7 +134,10 @@ const TimeTrend: React.FC<Props> = ({
           <EChart option={configure ? configure(option) : option} />
           {unknown.length > 0 && (
             <Typography.Text type="secondary">
-              {formatMessage({ id: 'status.seriesMissing' }, { names: unknown.join('、') })}
+              {formatMessage(
+                { id: 'status.seriesMissing' },
+                { names: unknown.join(formatMessage({ id: 'common.listSeparator' })) }
+              )}
             </Typography.Text>
           )}
         </>

@@ -22,8 +22,9 @@ import type {
   TaskSummary
 } from '@/api/types'
 import type { BuiltinConversation, Conversation } from '@/api/types/agent'
-import { rootContainer, layout as useLayoutConfig } from '@/app'
+import { innerProvider, layout as useLayoutConfig } from '@/app'
 import { ErrorBoundary } from '@/components/Exception'
+import english from '@/locales/en-US'
 import messages from '@/locales/zh-CN'
 import Account from '@/pages/Account'
 import Agents from '@/pages/Agents'
@@ -45,31 +46,41 @@ import PageDetail from '@/pages/PageDetail'
 import Projects from '@/pages/Projects'
 import Tasks from '@/pages/Tasks'
 import routes from '../config/routes'
+import { _LocaleContainer as LocaleProvider } from '../src/.umi/plugin-locale/locale'
 import { draftStatusFixture } from './status-fixture'
 
 const umi = vi.hoisted(() => ({ history: undefined as unknown as MemoryHistory }))
 
+vi.mock('../src/.umi/core/plugin', () => ({
+  getPluginManager: () => ({
+    applyPlugins: ({ initialValue }: { initialValue: unknown }) => initialValue
+  })
+}))
+
 vi.mock('@umijs/max', async () => {
   const router = await import('react-router-dom')
   const { createMemoryHistory } = await import('history')
+  const { getLocale, SelectLang, useIntl } = await import('../src/.umi/plugin-locale')
   umi.history = createMemoryHistory()
-  const formatMessage = (
-    { id }: { id: keyof typeof messages },
-    values: Record<string, unknown> = {}
-  ) => (messages[id] ?? id).replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]))
-  const intl = { formatMessage, formatDate: String, formatTime: String, formatNumber: String }
   return {
     ...router,
     history: umi.history,
-    useIntl: () => intl,
-    getIntl: () => intl
+    getLocale,
+    SelectLang,
+    useIntl
   }
 })
 
-beforeEach(() => vi.stubGlobal('MessageChannel', MessageChannel))
+beforeEach(() => {
+  vi.stubGlobal('MessageChannel', MessageChannel)
+  vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('zh-CN')
+  vi.stubGlobal('navigator', window.navigator)
+})
 afterEach(() => {
   cleanup()
   setSession(undefined)
+  window.localStorage.removeItem('umi_locale')
+  vi.restoreAllMocks()
 })
 
 type Route = { path?: string; component?: string; redirect?: string; routes?: Route[] }
@@ -127,20 +138,22 @@ function renderRoutes(entry: string) {
   umi.history.replace(entry)
   render(
     <AppContext.Provider value={appData}>
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
-        <ConfigProvider theme={{ token: { motion: false } }}>
-          <App>
-            <MemoryRouter initialEntries={[entry]}>
-              <ErrorBoundary>
-                <RoutedPages />
-              </ErrorBoundary>
-              <Address />
-            </MemoryRouter>
-          </App>
-        </ConfigProvider>
-      </QueryClientProvider>
+      <LocaleProvider>
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <ConfigProvider theme={{ token: { motion: false } }}>
+            <App>
+              <MemoryRouter initialEntries={[entry]}>
+                <ErrorBoundary>
+                  <RoutedPages />
+                </ErrorBoundary>
+                <Address />
+              </MemoryRouter>
+            </App>
+          </ConfigProvider>
+        </QueryClientProvider>
+      </LocaleProvider>
     </AppContext.Provider>
   )
 }
@@ -411,7 +424,7 @@ const pageContent: Record<string, () => Promise<unknown>> = {
   '/agents/:id': () => screen.findByText('fixture-builtin-prompt'),
   '/agents/conversations/:id': () => screen.findByRole('link', { name: replay.title }),
   '/observe/workers': () => screen.findByRole('link', { name: 'fixture-index-failure' }),
-  '/observe/models': () => screen.findByText(/314159/),
+  '/observe/models': () => screen.findByText(/314,159/),
   '/observe/logs': () => screen.findByText('fixture-log-type'),
   '/settings/account': () => screen.findByText('fixture-account-key'),
   '/settings/projects': () => screen.findByText('fixture-project'),
@@ -446,33 +459,56 @@ function Synced({ children }: React.PropsWithChildren) {
   )
 }
 
-function AccountMenu() {
-  const { avatarProps } = useLayoutConfig()
-  return avatarProps.render(avatarProps, avatarProps.title)
+function TestHeader({ showActions }: { showActions: boolean }) {
+  const { actionsRender, avatarProps } = useLayoutConfig()
+  return (
+    <>
+      {showActions && actionsRender()}
+      {avatarProps.render(avatarProps, avatarProps.title)}
+    </>
+  )
 }
 
-function SignedRoutes() {
+function SignedRoutes({ showActions }: { showActions: boolean }) {
   const { pathname } = useLocation()
   return (
     <>
-      {pathname !== '/login' && <AccountMenu />}
+      {pathname !== '/login' && <TestHeader showActions={showActions} />}
       <RoutedPages />
     </>
   )
 }
 
-function renderSession(entry: string) {
+function renderSession(entry: string, showActions = false) {
   umi.history.replace(entry)
   render(
-    rootContainer(
-      <AppContext.Provider value={appData}>
-        <Synced>
-          <SignedRoutes />
-        </Synced>
-      </AppContext.Provider>
-    )
+    <LocaleProvider>
+      {innerProvider(
+        <AppContext.Provider value={appData}>
+          <Synced>
+            <SignedRoutes showActions={showActions} />
+          </Synced>
+        </AppContext.Provider>
+      )}
+    </LocaleProvider>
   )
 }
+
+it('shows the board in English after changing the header language', async () => {
+  vi.stubGlobal('fetch', vi.fn(fixtureResponse))
+  setSession(user)
+  renderSession('/board', true)
+
+  await screen.findByText('公告牌')
+  fireEvent.click(screen.getByRole('button', { name: '语言' }))
+  fireEvent.click(await screen.findByText('English'))
+
+  expect(await screen.findByText('Board', { exact: true })).toBeTruthy()
+})
+
+it('has the same message keys in English and Simplified Chinese', () => {
+  expect(Object.keys(english).sort()).toEqual(Object.keys(messages).sort())
+})
 
 async function logIn() {
   fireEvent.change(await screen.findByLabelText(messages['session.username']), {

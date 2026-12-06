@@ -66,6 +66,12 @@ body {
   padding-block: var(--app-space);
 }
 
+.login-lang {
+  position: fixed;
+  inset-block-start: var(--app-space-sm);
+  inset-inline-end: var(--app-space);
+}
+
 .login-message {
   margin-block-end: var(--app-space);
 }

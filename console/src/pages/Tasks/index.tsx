@@ -91,7 +91,9 @@ const Tasks: React.FC = () => {
       return item.draft?.page ? (
         <span>
           {formatMessage({ id: 'organize.merged' }, { count })}{' '}
-          <Link to={`/memory/${item.draft.page.id}`}>《{item.draft.page.title}》</Link>
+          <Link to={`/memory/${item.draft.page.id}`}>
+            {formatMessage({ id: 'page.quotedTitle' }, { title: item.draft.page.title })}
+          </Link>
         </span>
       ) : (
         formatMessage({ id: 'organize.mergedUnpublished' }, { count })
@@ -102,7 +104,11 @@ const Tasks: React.FC = () => {
         {item.kind === 'correct'
           ? formatMessage({ id: 'organize.corrected' })
           : formatMessage({ id: 'organize.tagged' })}
-        {page && <Link to={`/memory/${page.id}`}>《{page.title}》</Link>}
+        {page && (
+          <Link to={`/memory/${page.id}`}>
+            {formatMessage({ id: 'page.quotedTitle' }, { title: page.title })}
+          </Link>
+        )}
       </span>
     )
   }

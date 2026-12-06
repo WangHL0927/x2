@@ -81,7 +81,8 @@ const ModelProviders: React.FC = () => {
           {
             key: 'references',
             title: formatMessage({ id: 'provider.references' }),
-            render: (_, { id }) => references(id).join('、') || '—'
+            render: (_, { id }) =>
+              references(id).join(formatMessage({ id: 'common.listSeparator' })) || '—'
           },
           {
             key: 'actions',

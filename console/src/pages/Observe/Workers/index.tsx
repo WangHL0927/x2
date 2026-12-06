@@ -1,23 +1,19 @@
 import { QuestionCircleOutlined } from '@ant-design/icons'
 import { Link, useIntl } from '@umijs/max'
 import { Badge, Card, Col, Flex, Row, Tooltip, Typography } from 'antd'
-import dayjs from 'dayjs'
-import 'dayjs/locale/zh-cn'
-import relativeTime from 'dayjs/plugin/relativeTime'
 import type { StatusSections } from '@/api/types'
 import { taskReasonLabels } from '@/labels'
+import { formatRelativeTime } from '@/utils/datetime'
 import Dashboard from '../Dashboard'
 import Section from '../Section'
 import Trend, { points } from '../TimeTrend'
 import Storage from './Storage'
 
-dayjs.extend(relativeTime)
-
 const workerNames = ['review', 'index', 'task', 'metrics'] as const
 const workerFailureLimit = 3
 
 const WorkerSection: React.FC<{ workers: StatusSections['workers'] }> = ({ workers }) => {
-  const { formatMessage, formatNumber } = useIntl()
+  const { formatMessage, formatNumber, locale } = useIntl()
   const reasons = taskReasonLabels(formatMessage)
   const labels = new Map<string, string>(
     workerNames.map((name) => [name, formatMessage({ id: `status.worker.${name}` })])
@@ -74,7 +70,7 @@ const WorkerSection: React.FC<{ workers: StatusSections['workers'] }> = ({ worke
                     {worker?.last_finished_at
                       ? formatMessage(
                           { id: 'status.workerLastRun' },
-                          { time: dayjs(worker.last_finished_at).locale('zh-cn').fromNow() }
+                          { time: formatRelativeTime(worker.last_finished_at, locale) }
                         )
                       : formatMessage({ id: 'status.workerNeverRun' })}
                   </Typography.Text>

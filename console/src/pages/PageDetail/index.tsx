@@ -35,6 +35,7 @@ import Markdown from '@/components/Markdown'
 import QueryError from '@/components/QueryError'
 import { TaskCreated, TaskError } from '@/components/TaskNotice'
 import { formatRequestError, formatSpace, requestErrorType, reviewReasonLabels } from '@/labels'
+import submissionText from '@/locales/zh-CN'
 import { semanticLabels } from '@/semantics'
 import { formatDateTime } from '@/utils/datetime'
 import PageTags from './PageTags'
@@ -109,8 +110,8 @@ const PageContent: React.FC<Props> = ({ id }) => {
     mutationFn: async (target: Pick<Page, 'id' | 'space' | 'rev'>) => {
       await retractPage(
         target,
-        formatMessage({ id: 'page.retract' }),
-        formatMessage({ id: 'page.retractReason' })
+        submissionText['page.retract'],
+        submissionText['page.retractReason']
       )
     },
     onSuccess: () => {
@@ -133,7 +134,7 @@ const PageContent: React.FC<Props> = ({ id }) => {
       target: Pick<Page, 'id' | 'space' | 'rev'>
       kind: 'rule' | 'knowledge'
     }) => {
-      const label = formatMessage({ id: kind === 'rule' ? 'page.pin' : 'page.unpin' })
+      const label = submissionText[kind === 'rule' ? 'page.pin' : 'page.unpin']
       await setPageKind(target, kind, label, label)
       return kind
     },
@@ -478,7 +479,8 @@ const PageContent: React.FC<Props> = ({ id }) => {
                   {
                     key: 'projects',
                     label: formatMessage({ id: 'memory.project' }),
-                    children: page.projects.join('、') || unset
+                    children:
+                      page.projects.join(formatMessage({ id: 'common.listSeparator' })) || unset
                   },
                   ...(showSpace
                     ? [

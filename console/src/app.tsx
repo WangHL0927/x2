@@ -1,9 +1,10 @@
-import { MoonOutlined, SunOutlined, UserOutlined } from '@ant-design/icons'
+import { GithubOutlined, MoonOutlined, SunOutlined, UserOutlined } from '@ant-design/icons'
 import { type Settings as LayoutSettings, SettingDrawer } from '@ant-design/pro-components'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { RunTimeLayoutConfig } from '@umijs/max'
-import { getIntl, history, Link, useIntl } from '@umijs/max'
+import { getLocale, history, Link, useIntl } from '@umijs/max'
 import { Alert, App, Button, ConfigProvider, Spin, Tooltip, theme } from 'antd'
+import zhCN from 'antd/locale/zh_CN'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import defaultSettings from '../config/defaultSettings'
 import { ApiError, post } from './api/client'
@@ -18,6 +19,7 @@ import {
 import AvatarDropdown from './components/AvatarDropdown'
 import { ErrorBoundary } from './components/Exception'
 import Footer from './components/Footer'
+import LanguageSwitch from './components/LanguageSwitch'
 import StatusNotices from './components/StatusNotices'
 import { formatRequestError } from './labels'
 import { initialTheme, storeTheme, ThemeContext, type ThemeMode, useTheme } from './theme'
@@ -40,6 +42,22 @@ const ThemeSwitch: React.FC = () => {
   )
 }
 
+const GitHubLink: React.FC = () => {
+  const { formatMessage } = useIntl()
+  const label = formatMessage({ id: 'app.github' })
+  return (
+    <Button
+      type="text"
+      href="https://github.com/WangHL0927/x2"
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={label}
+      title={label}
+      icon={<GithubOutlined />}
+    />
+  )
+}
+
 // Umi calls this runtime config from its layout component during render.
 export const layout = function useLayoutConfig() {
   const user = useSyncExternalStore(subscribeToSession, getSession)
@@ -54,7 +72,12 @@ export const layout = function useLayoutConfig() {
 
   return {
     ...settings,
-    actionsRender: () => [<ThemeSwitch key="theme" />, <StatusNotices key="notices" />],
+    actionsRender: () => [
+      <LanguageSwitch key="lang" />,
+      <GitHubLink key="github" />,
+      <ThemeSwitch key="theme" />,
+      <StatusNotices key="notices" />
+    ],
     avatarProps: {
       icon: <UserOutlined aria-hidden="true" />,
       title: <span className="app-account-name">{username}</span>,
@@ -133,7 +156,9 @@ const AppProviders: React.FC<React.PropsWithChildren> = ({ children }) => {
   const user = useSyncExternalStore(subscribeToSession, getSession)
   const pathname = useSyncExternalStore(subscribeToHistory, readPathname)
   const [sessionError, setSessionError] = useState<Error | null>(null)
-  const { formatMessage } = getIntl('zh-CN')
+  const { formatMessage, locale } = useIntl()
+  // Umi falls back to Chinese messages for unsupported browser locales.
+  const usesDefaultLocale = getLocale() !== locale
   const [mode, setMode] = useState<ThemeMode>(initialTheme)
   const themeContext = useMemo(
     () => ({
@@ -149,11 +174,14 @@ const AppProviders: React.FC<React.PropsWithChildren> = ({ children }) => {
   const connected = !!user && pathname === loginPath
 
   useEffect(() => {
-    document.documentElement.lang = 'zh-CN'
     const controller = new AbortController()
     if (getSession() === undefined) void loadSession(setSessionError, controller.signal)
     return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    document.documentElement.lang = locale
+  }, [locale])
 
   useEffect(() => {
     document.documentElement.dataset.theme = mode
@@ -161,12 +189,12 @@ const AppProviders: React.FC<React.PropsWithChildren> = ({ children }) => {
 
   useEffect(() => {
     if (pathname === loginPath) {
-      document.title = getIntl('zh-CN').formatMessage(
+      document.title = formatMessage(
         { id: 'session.title' },
-        { name: getIntl('zh-CN').formatMessage({ id: 'app.title' }) }
+        { name: formatMessage({ id: 'app.title' }) }
       )
     }
-  }, [pathname])
+  }, [formatMessage, pathname])
 
   useEffect(() => {
     if (needsLogin) {
@@ -183,6 +211,8 @@ const AppProviders: React.FC<React.PropsWithChildren> = ({ children }) => {
   return (
     <ThemeContext.Provider value={themeContext}>
       <ConfigProvider
+        locale={usesDefaultLocale ? zhCN : undefined}
+        direction={usesDefaultLocale ? 'ltr' : undefined}
         theme={{
           cssVar: { key: 'app' },
           token: { colorPrimary: defaultSettings.colorPrimary },
@@ -220,6 +250,7 @@ const AppProviders: React.FC<React.PropsWithChildren> = ({ children }) => {
   )
 }
 
-export function rootContainer(container: React.ReactNode) {
+// Umi wraps innerProvider with its locale provider.
+export function innerProvider(container: React.ReactNode) {
   return <AppProviders>{container}</AppProviders>
 }

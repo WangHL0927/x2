@@ -96,7 +96,7 @@ const ReplayInputContent: React.FC<{
           {
             key: 'tags',
             label: formatMessage({ id: 'replay.tagVocabulary' }),
-            children: tags.join('、')
+            children: tags.join(formatMessage({ id: 'common.listSeparator' }))
           }
         ]
       : [])
@@ -168,7 +168,11 @@ function replayToolStep(
   const { id, name, args, result, rawResult, analysis } = call
   const pageId = result?.id ?? args?.id
   const title = result?.title ?? (pageId ? titles.get(pageId) : undefined)
-  const path = args?.path ?? result?.path ?? args?.prefix ?? args?.sections?.join('、')
+  const path =
+    args?.path ??
+    result?.path ??
+    args?.prefix ??
+    args?.sections?.join(formatMessage({ id: 'common.listSeparator' }))
   const target =
     name === 'query' ? args?.q : name === 'read_draft' ? subject : (path ?? title ?? pageId)
   const error = result?.error

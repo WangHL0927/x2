@@ -27,6 +27,7 @@ type TimeLineOptions = {
   series: ChartSeries[]
   token: GlobalToken
   bucket: StatusBucket
+  locale: string
   timeZone?: string
   percent?: boolean
   stack?: boolean
@@ -46,6 +47,7 @@ export function getChartConfig({
   series,
   token,
   bucket,
+  locale,
   timeZone = browserTimezone(),
   percent,
   stack,
@@ -54,7 +56,7 @@ export function getChartConfig({
 }: TimeLineOptions): TimelineChartOption {
   const daily = bucket === 'day'
   const zone = daily ? 'UTC' : timeZone
-  const axisDate = new Intl.DateTimeFormat('zh-CN', {
+  const axisDate = new Intl.DateTimeFormat(locale, {
     timeZone: zone,
     month: 'numeric',
     day: 'numeric',
