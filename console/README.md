@@ -6,6 +6,8 @@ X2 的 Web console 用于浏览记忆、审核草稿、管理配置和对话。�
 
 本机启动步骤见[根 README 的本机试用](../README.md#本机试用)。开发代理（`config/proxy.ts`）把 `/v1` 转发到 `http://127.0.0.1:18787`。登录页目前不显示租户输入，登录 `default` 租户。
 
+代码位置见[开发约定](AGENTS.md#约定)，页面入口见[路由](config/routes.ts)。
+
 ## 命令
 
 | 命令            | 用途                                                   |

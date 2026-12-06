@@ -6,6 +6,8 @@
 
 本机启动步骤见[根 README 的本机试用](../README.md#本机试用)。默认监听 `127.0.0.1:18787`，可用 `HOST`、`PORT` 修改。`npm start` 会加载本地未跟踪的 `.env`（如存在），可用变量见 [.env.example](.env.example)。
 
+开发定位见[代码结构](AGENTS.md#结构)和[设计决策](../docs/decisions/README.md)。
+
 ## 命令
 
 | 命令 | 用途 |
@@ -36,7 +38,7 @@ npm run key:create -- --agent codex --name laptop
 
 ## 日志保留
 
-日志和指标保留期在 [.env.example](.env.example) 中按流设置，`0` 表示永久保留。访问日志至少保留 7 天，页面指标至少保留 30 天。指标任务每小时为上个 UTC 日写健康快照并清理过期分块。
+日志和指标保留期按流设置，变量与默认值见 [.env.example](.env.example) 的 retention 段。`0` 表示永久保留。访问日志至少保留 7 天，页面指标至少保留 30 天。指标任务每小时为上个 UTC 日写健康快照并清理过期分块。
 
 ## 测试
 
@@ -52,4 +54,9 @@ npm test
 
 ## 运行时提示词
 
-`prompts/` 中的入库标准、提交流程及内置 agent 提示词在运行时加载。`intake.md` 供提交方与审核共用，`intake-procedure.md` 由 MCP 的 `intake_standard` 提供；其余文件及用途见目录。版本规则见[入库与审核](../docs/decisions/03-intake-and-review.md)。
+运行时加载 [prompts/](prompts/) 中的提示词。[intake.md](prompts/intake.md) 有两个固定二级标题，顺序如下。
+
+1. `What belongs in memory`，审核使用的入库标准。
+2. `How to write the draft`，提交方使用的草稿写法。
+
+MCP `intake_standard` 向提交方返回 [intake-procedure.md](prompts/intake-procedure.md) 的提交流程和两节全文。审核提示词版本根据加载后的审核、修订和合并提示词文本生成。[裁决记录](../docs/03-api.md#草稿提交与审核)
