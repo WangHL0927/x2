@@ -34,6 +34,7 @@ import {
   operationLabels,
   reviewReasonLabels
 } from '@/labels'
+import submissionText from '@/locales/zh-CN'
 import { semanticLabels } from '@/semantics'
 import { formatDateTime } from '@/utils/datetime'
 import ConsolidateComparison from '../ConsolidateComparison'
@@ -268,8 +269,8 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
           id,
           action,
           action === 'overrule'
-            ? formatMessage({ id: 'draft.overruleReason' })
-            : text || formatMessage({ id: 'draft.defaultApprovalReason' })
+            ? submissionText['draft.overruleReason']
+            : text || submissionText['draft.defaultApprovalReason']
         )
         client.setQueryData<Draft>(
           ['draft', id],
@@ -360,7 +361,7 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
     {
       key: 'projects',
       label: formatMessage({ id: 'memory.project' }),
-      children: draft.projects.join('、') || unset
+      children: draft.projects.join(formatMessage({ id: 'common.listSeparator' })) || unset
     },
     {
       key: 'operation',

@@ -27,7 +27,7 @@ const StatusNotices: React.FC = () => {
   const text = (notice: StatusNotice) => {
     const values =
       'count' in notice
-        ? { count: formatNumber(notice.count) }
+        ? { count: notice.count }
         : 'worker' in notice
           ? {
               worker: notice.worker,

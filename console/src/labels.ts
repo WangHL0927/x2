@@ -1,4 +1,5 @@
 import { ApiError, NetworkError, ResponseFormatError } from '@/api/client'
+import { PageChangedWhileReadingError } from '@/api/pages'
 
 type FormatMessage = (descriptor: { id: string }) => string
 
@@ -31,8 +32,12 @@ export function formatRequestError(
   detail = error instanceof ApiError ? error.message : ''
 ) {
   const type = requestErrorType(error, formatMessage)
-  if (type && detail) return `${type} · ${detail}`
-  return type || detail || formatMessage({ id: 'common.unknownError' })
+  const description =
+    error instanceof PageChangedWhileReadingError
+      ? formatMessage({ id: 'page.changedWhileReading' })
+      : detail
+  if (type && description) return `${type} · ${description}`
+  return type || description || formatMessage({ id: 'common.unknownError' })
 }
 
 export function builtinAgentLabel(name: string, formatMessage: FormatMessage) {

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { ApiError, post } from '@/api/client'
 import { type SessionUser, setSession } from '@/api/session'
 import Footer from '@/components/Footer'
+import LanguageSwitch from '@/components/LanguageSwitch'
 import { requestErrorType } from '@/labels'
 import defaultSettings from '../../../config/defaultSettings'
 
@@ -57,6 +58,9 @@ const Login: React.FC = () => {
 
   return (
     <div className="login-screen">
+      <div className="login-lang">
+        <LanguageSwitch />
+      </div>
       <main className="login-main">
         <LoginForm<Credentials>
           form={form}

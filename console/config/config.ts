@@ -17,7 +17,7 @@ export default defineConfig({
   },
   locale: {
     default: 'zh-CN',
-    baseNavigator: false,
+    baseNavigator: true,
     antd: true
   },
   antd: {},
