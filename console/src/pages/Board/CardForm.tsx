@@ -4,6 +4,7 @@ import type { Dayjs } from 'dayjs'
 import dayjs from 'dayjs'
 import type { BoardCard, BoardSet, Space } from '@/api/types'
 import QueryError from '@/components/QueryError'
+import { formatSpace } from '@/labels'
 import { dialogWidth } from '@/theme'
 
 type Fields = {
@@ -98,7 +99,9 @@ export default function CardForm({ card, spaces, space, pending, error, onClose,
           {card ? (
             <Input readOnly />
           ) : (
-            <Select options={spaces.map(({ space }) => ({ value: space, label: space }))} />
+            <Select
+              options={spaces.map(({ space }) => ({ value: space, label: formatSpace(space, t) }))}
+            />
           )}
         </Form.Item>
         <Form.Item
