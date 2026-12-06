@@ -5,6 +5,7 @@ import { accessRoutes, assertSameOrigin, authenticate, authenticateSession, mode
 import type { Context, RouteDeps } from './access/index.ts';
 import { conversationRoutes } from './agent/index.ts';
 import { readIntakeInstructions } from './ai/index.ts';
+import { boardRoutes } from './board/index.ts';
 import { catalogRoutes } from './catalog/index.ts';
 import { intakeRoutes, reviewBatch, reviewIntervalMs } from './intake/index.ts';
 import { handleMcp } from './mcp.ts';
@@ -85,7 +86,7 @@ export function buildServer(db: Database, logger = false,
       if (reply.statusCode >= 400) return payload;
       return { code: 0, message: 'ok', ...responseMetadata(request), result: payload === emptyResult ? null : (payload ?? null) };
     });
-    for (const routes of [accessRoutes, catalogRoutes, taskRoutes, memoryRoutes, intakeRoutes, upkeepRoutes, observeRoutes, conversationRoutes]) {
+    for (const routes of [accessRoutes, catalogRoutes, boardRoutes, taskRoutes, memoryRoutes, intakeRoutes, upkeepRoutes, observeRoutes, conversationRoutes]) {
       routes(v1, deps);
     }
     v1.register(async models => modelRoutes(models, deps));

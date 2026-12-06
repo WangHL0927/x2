@@ -54,9 +54,9 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
   - `message` 只给人看，程序不得拿它做分支判断。
 - HTTP 信封的 `request_id` 用于请求追踪，取请求头 `X-Request-Id` 或由服务端生成。反馈取 query 或 read 结果正文的 `request_id`。传入追踪头时，或同一 MCP 请求内已有一次 query/read 调用时，服务端另分配结果 ID。
 - 分页：`page`（默认 1）和 `rows` 放在请求体顶层。草稿列表筛选使用 `filters`，记忆检索参数直接放在顶层。
-  - `/draft/list` 和 `/space/list` 的 `rows` 默认 100，上限 1000，`result` 包含 `{items, total}`。
+  - `/draft/list`、`/space/list` 和 `/board/list` 的 `rows` 默认 100，上限 1000，`result` 包含 `{items, total}`。
   - `/memory/query` 的 `rows` 默认 5，上限 50，`result` 含 `request_id`、`pinned`、`hits`、`total` 和可选的 `browse`、`degraded`。
-- MCP 的 HTTP 401 响应含 `message`、`request_id` 和 `WWW-Authenticate: Bearer` 响应头。JSON-RPC 协议错误看顶层 `error`，工具失败看 `result.isError: true`，并解析 `result.content[0].text` 的 `{code, message, reason, fields?, context?}`。SSE `error`、批量反馈拒收项和内置工具的 `error` 值使用同一对象。
+- MCP 的 HTTP 401 响应含 `message`、`request_id` 和 `WWW-Authenticate: Bearer` 响应头。JSON-RPC 协议错误看顶层 `error`，工具失败看 `result.isError: true`，并解析 `result.content[0].text` 的 `{code, message, reason, fields?, context?}`。SSE `error`、批量反馈拒收项和内置工具的 `error` 值使用同一对象。公告牌工具的错误使用 `{code, message, details}`，字段错误位于 `details.fields`。
 
 ## 鉴权
 
@@ -140,6 +140,23 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 | `POST /agent/key-revoke` | `{id, key_id}` | 管理者。吊销该 Agent 的 key |
 
 - `/agent/list` 的每项带 `builtin` 和 `profile`。内置 Agent 包括 `reviewer`（审核员）、`curator`（整理员）与对话助手。内置配置含 `provider_id, model, timeout_ms, context_window, max_output_tokens, prompt, rev, updated_at, updated_by`。模型未配置时 `provider_id, model, timeout_ms` 均为 null。提示词只读，空提示词使用默认值。外部 Agent 的 `profile` 为 `null`。
+
+### 公告牌
+
+| 接口 | JSON 请求 | 结果 |
+|---|---|---|
+| `POST /board/list` | `{space?, status?, rows?, page?}` | `{items, total}`，仅含可读空间。默认 `active` 按最后更新倒序，`ended` 按结束时间倒序 |
+| `POST /board/set` | `{space?, key, text, ttl_hours?, expires_at?, type?, data?, name?, description?}` | 创建或覆盖同空间同键的当前公告，返回写入后的卡片 |
+| `POST /board/delete` | `{space?, key}` | 删除当前公告，返回删除前的卡片。缺失或已过期时返回 `not_found` |
+| `POST /board/delta` | `{host, session_id, ack?, full?}` | `{version, full, cards, removed}`，仅接受 Bearer key |
+
+卡片为 `{space, key, name, type, text, data, description, expires_at, updated_at, updated_by: {type, name}}`。历史额外返回 `reason`（`deleted` 或 `expired`）和 `ended_at`。写入省略 `space` 时使用主体默认写入空间，指定不可见空间返回 404，只读空间返回 403。
+
+`key` 符合 `^[a-z0-9][a-z0-9._-]{0,63}$`，`name` 最多 64 字符，`description` 最多 500 字符。写入将 `text` 中的换行替换为空格，移除控制和零宽字符，结果须为 1–200 字符。`type` 默认 `text`，此时省略 `data`。`number` 要求 `data: {value, unit?}`，`value` 为有限数，`unit` 最多 16 字符。`ttl_hours`（正数）与 `expires_at`（带时区的 ISO 8601 时间）恰选一项。到期时间须在未来 30 天内。每空间限 50 张有效卡，过期卡不占名额。
+
+`host` 为 `claude` 或 `codex`。`session_id` 为 1–256 字符，游标按凭据、宿主和会话隔离。新会话、请求 `full: true` 或可读空间变化时返回完整有效卡片和空的 `removed`。其余请求只返回游标后的每个空间及键的最终状态，以及自上次读取后到期的已确认卡。移除项为 `{space, key, reason}`。客户端成功注入后，把此响应的 `version` 作为下一次的 `ack`。全量重置游标，增量游标只接受不超过快照版本的确认。
+
+写入与删除记入审计流，类型为 `board_set` 和 `board_delete`，`fields.object_type` 为 `board`。历史保留 30 天，游标空闲 7 天后清理。详见[公告牌决策](decisions/11-board.md)。
 
 ### 模型供应商与模型配置
 
@@ -286,6 +303,7 @@ MCP 使用 Streamable HTTP `POST /mcp` 和 Bearer 鉴权，仅支持 `2026-07-28
 | `submit` | 与 REST 草稿提交共用字段、校验、权限和回执 |
 | `intake_standard` | `{}`，返回 `{text}`，包含提交流程及当前入库标准 |
 | `feedback` | 与 REST 共用批量反馈形状 |
+| `board` | `{op: "list", space?}` 返回 `{items}`，列出可读的有效卡。 `{op: "set", ...}` 和 `{op: "delete", ...}` 与 [board REST](#公告牌) 共用参数与返回 |
 
 ## 错误码
 
@@ -344,6 +362,7 @@ MCP 使用 Streamable HTTP `POST /mcp` 和 Bearer 鉴权，仅支持 `2026-07-28
 | `task_overlap` | 40017 | 409 |
 | `task_state_invalid` | 40018 | 409 |
 | `idempotency_key_reused` | 40019 | 409 |
+| `board_card_limit` | 40020 | 409 |
 | `login_rate_limit` | 50001 | 429 |
 | `ai_rate_limited` | 50002 | 429 |
 | `database_unavailable` | 60001 | 503 |

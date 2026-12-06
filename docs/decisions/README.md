@@ -14,3 +14,4 @@
 | 模型连接如何配置 | [08 模型供应商](08-model-providers.md) |
 | 去哪里看运行状态 | [09 基础设施与观测](09-infra-and-observability.md) |
 | 模块如何划分 | [10 代码组织与依赖](10-code-and-dependencies.md) |
+| 如何同步短期状态 | [11 公告牌](11-board.md) |

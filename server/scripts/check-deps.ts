@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize, relative } from 'node:path';
 
 const layers: Record<string, number> = {
-  shared: 0, ai: 1, access: 2, catalog: 3, tasks: 3, memory: 4, intake: 5, agent: 5, upkeep: 6, observe: 7, root: 8, scripts: 9
+  shared: 0, ai: 1, access: 2, catalog: 3, tasks: 3, board: 3, memory: 4, intake: 5, agent: 5, upkeep: 6, observe: 7, root: 8, scripts: 9
 };
 const server = join(import.meta.dirname, '..');
 const files = ['src', 'scripts'].flatMap(dir =>

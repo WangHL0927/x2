@@ -48,6 +48,7 @@ export const errorCodes = {
   task_overlap: { code: 40017, status: 409 },
   task_state_invalid: { code: 40018, status: 409 },
   idempotency_key_reused: { code: 40019, status: 409 },
+  board_card_limit: { code: 40020, status: 409 },
 
   login_rate_limit: { code: 50001, status: 429 },
   ai_rate_limited: { code: 50002, status: 429 },

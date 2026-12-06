@@ -11,6 +11,7 @@ import { configurationReviewErrors, getModelSecretKey } from '../ai/index.ts';
 import type { PoolClient } from 'pg';
 import { accessLogOwner, accessLogOwnerJoins } from '../shared/index.ts';
 import { jobs, workerFailureLimit } from '../shared/index.ts';
+import { cleanBoard } from '../board/index.ts';
 import { baselineMigration, metrics, retention } from '../shared/index.ts';
 import type { StatusInput } from './inputs.ts';
 import { usageSection, workerSeries } from './job-series.ts';
@@ -152,7 +153,8 @@ export async function runMetricsBatch(db: Database, signal: AbortSignal) {
       changed = (await recordDailyStatus(client)) > 0;
       if (!signal.aborted) {
         const deleted = await client.query('delete from session where expires_at < now()');
-        changed ||= (deleted.rowCount ?? 0) > 0;
+        const boardChanged = await cleanBoard(client);
+        changed ||= boardChanged || (deleted.rowCount ?? 0) > 0;
       }
       for (const [table, days] of Object.entries(retention)) {
         if (signal.aborted) break;

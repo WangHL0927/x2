@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -469,4 +470,60 @@ test('Stop resumes after an oversized transcript row and lists at most ten title
   assert.deepEqual(JSON.parse(nextCheck().split('\n').at(-1)),
     hits.slice(-10).map(page => ({ ...page, request_id: 'query-id' })));
   assert.doesNotMatch(nextCheck(), /^\[/m);
+});
+
+test('board hook injects separately from intake, acknowledges delivery, requests full after compact and tolerates downtime', async t => {
+  const f = await fixture(t);
+  const requests = [];
+  const card = {
+    space: 'user:whl', key: 'codex-fast-free', text: 'Codex 在 12-31 前 fast 模式免费',
+    updated_by: { type: 'agent', name: 'codex' },
+    updated_at: '2026-12-07T02:20:00Z', expires_at: '2026-12-30T16:00:00Z'
+  };
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const input = JSON.parse(body);
+    requests.push({ path: req.url, authorization: req.headers.authorization, ...input });
+    const removed = input.full ? [] : [{ space: 'user:whl', key: 'deploy-status', reason: 'expired' }];
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ code: 0, result: { version: 6 + requests.length, full: Boolean(input.full),
+      cards: [card], removed } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const close = () => new Promise(resolve => server.close(resolve));
+  t.after(async () => { if (server.listening) await close(); });
+  const id = 'board-session';
+  const invoke = (hook_event_name, prompt) => new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [script, 'claude', 'x2', url], {
+      env: { ...f.env, X2_API_KEY: 'fixture-key', TZ: 'Asia/Shanghai' }
+    }, (error, stdout, stderr) => {
+      if (error) return reject(error);
+      resolve({ stdout: stdout.trim(), stderr });
+    });
+    child.stdin.end(JSON.stringify({ session_id: id, hook_event_name, prompt }));
+  });
+  const context = output => JSON.parse(output.stdout).hookSpecificOutput.additionalContext;
+  f.prompt(id, '记住这个决定');
+  assert.equal(f.stop(id), '');
+  const delivered = await invoke('UserPromptSubmit', '检查公告');
+  const [announcement, intake] = context(delivered).split('\n\n');
+  assert.match(announcement, /^\[x2 公告牌[^\n]+\n- user:whl\/codex-fast-free：Codex 在 12-31 前 fast 模式免费/);
+  assert.match(announcement, /2026-12-07 10:20，2026-12-31 00:00 到期/);
+  assert.match(announcement, /已移除：user:whl\/deploy-status（已过期）\n\[\/x2 公告牌\]$/);
+  assert.match(intake, /入库/);
+  assert.deepEqual(requests[0], { path: '/v1/board/delta', authorization: 'Bearer fixture-key',
+    host: 'claude', session_id: id });
+  await invoke('PreCompact');
+  const reloaded = await invoke('UserPromptSubmit', '记住这条更正');
+  assert.match(context(reloaded), /以下为当前全部公告，替换此前的公告/);
+  assert.equal(requests[1]?.full, true);
+  assert.equal(requests[1]?.ack, 7);
+  await close();
+  assert.equal(f.stop(id), '');
+  const offline = await invoke('UserPromptSubmit', '服务已停止');
+  assert.equal(offline.stderr, '');
+  assert.match(context(offline), /入库/);
+  assert.doesNotMatch(context(offline), /\[x2 公告牌/);
 });

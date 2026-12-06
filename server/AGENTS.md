@@ -4,7 +4,7 @@ Node 26（直接运行 TypeScript）、Fastify、PostgreSQL 18 + TimescaleDB + p
 
 ## 结构
 
-- `src/` 按业务能力分目录，依赖由下到上：`shared` → `ai` → `access` → `catalog`、`tasks` → `memory` → `intake`、`agent` → `upkeep` → `observe` → `main.ts`/`mcp.ts` → `scripts/`。只能导入下层，跨目录只经对方的 `index.ts`，同层不互相导入。`npm run lint` 会检查，规则见[代码组织](../docs/decisions/10-code-and-dependencies.md)。
+- `src/` 按业务能力分目录，依赖由下到上：`shared` → `ai` → `access` → `catalog`、`tasks`、`board` → `memory` → `intake`、`agent` → `upkeep` → `observe` → `main.ts`/`mcp.ts` → `scripts/`。只能导入下层，跨目录只经对方的 `index.ts`，同层不互相导入。`npm run lint` 会检查，规则见[代码组织](../docs/decisions/10-code-and-dependencies.md)。
 - `migrations/`：从 `0001_baseline.sql` 起的结构迁移，按文件名执行并登记。
 - `prompts/`：运行时加载的入库标准与内置 agent 提示词，修改会改变提示词版本。
 - `scripts/`：命令行入口（建用户、建 agent、签发 key、迁移）。

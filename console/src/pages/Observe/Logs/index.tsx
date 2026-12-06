@@ -100,7 +100,11 @@ const Logs: React.FC = () => {
       key: 'type',
       width: 150,
       search: false,
-      render: (_, { item }) => item.tool ?? item.type ?? '—'
+      render: (_, { item }) => {
+        if (item.type === 'board_set') return formatMessage({ id: 'log.boardSet' })
+        if (item.type === 'board_delete') return formatMessage({ id: 'log.boardDelete' })
+        return item.tool ?? item.type ?? '—'
+      }
     },
     {
       title: formatMessage({ id: 'log.content' }),
