@@ -2,6 +2,12 @@
 
 本文件记录 X2 面向使用者的重要变化。格式遵循 [Keep a Changelog 1.1.0](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/spec/v2.0.0.html)。
 
+## [Unreleased]
+
+### 新增
+
+- [Docker Compose 部署方式](deploy/docker/README.md)，支持本机试用和单机部署。
+
 ## [0.2.0] - 2026-12-07
 
 从 0.1.0 升级：按[部署说明](deploy/README.md#升级)升级服务，会执行新迁移 `0002_board.sql`；各客户端机器清理旧 skill 后重新运行安装器（需要公告注入时加 `--url`）。

@@ -1,0 +1,41 @@
+name: x2
+
+services:
+  db:
+    image: timescale/timescaledb:2.24.0-pg18
+    command: ["postgres", "-c", "timescaledb.license=apache", "-c", "timescaledb.telemetry_level=off"]
+    environment:
+      POSTGRES_USER: x2
+      POSTGRES_DB: x2
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?}"
+    volumes:
+      - x2-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "x2", "-d", "x2"]
+    restart: unless-stopped
+
+  server:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/server.Dockerfile
+    environment:
+      DATABASE_URL: "postgres://x2:${POSTGRES_PASSWORD}@db:5432/x2"
+      X2_SECRET_KEY: "${X2_SECRET_KEY:?}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      TRUST_PROXY: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/web.Dockerfile
+    ports:
+      - "${X2_BIND:-127.0.0.1:8080}:80"
+    depends_on: [server]
+    restart: unless-stopped
+
+volumes:
+  x2-db:

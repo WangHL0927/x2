@@ -2,12 +2,16 @@
 
 X2 是自部署的共享记忆服务，让 Claude Code、Codex 等 agent 跨会话检索和读回记忆。
 
-[本机试用](#本机试用)（开发模式） · [Linux 单机部署](deploy/README.md) · [接入 agent](#接入-agent) · [脚本与自写客户端](docs/03-api.md#调用示例)
+[本机试用](#本机试用) · [Docker 部署](deploy/docker/README.md) · [Linux 单机部署](deploy/README.md) · [接入 agent](#接入-agent) · [脚本与自写客户端](docs/03-api.md#调用示例)
 
 - **在会话里总结。** 草稿由当前会话的 agent 当场提炼：它有完整上下文，分得清确认的决定和试过就放弃的方案，总结更准；复用会话已有的上下文和缓存，不必把对话再发给另一个模型，省 token。[自动检查](clients/README.md#自动检查)
 - **对照记忆库审核。** 审核员把草稿和库里的相关页比对，重复的不收，可补充的并入已有页，矛盾或依据不足的驳回，记忆库保持精准。[入库与审核](docs/decisions/03-intake-and-review.md)
 
 ## 本机试用
+
+用 Docker Compose 启动 X2。按[启动步骤](deploy/docker/README.md#2-启动)生成配置、启动服务并创建用户，再打开 `http://127.0.0.1:8080` 登录。Docker 方式的默认 MCP 服务基址也是 `http://127.0.0.1:8080`。
+
+## 开发模式
 
 准备 Node 26、OpenSSL、psql、OpenAI 兼容的模型服务和[通过预检的空开发库](deploy/README.md#数据库预检)。开发库单独创建，[测试库命令](server/README.md#测试)仅作同镜像参考。
 
@@ -24,7 +28,7 @@ npm start
 cd console && npm ci && npm run dev
 ```
 
-打开开发终端显示的地址，登录 console 并[配置首次所需的模型](deploy/README.md#模型配置)。本机 MCP 服务基址默认为 `http://127.0.0.1:18787`。
+打开开发终端显示的地址，登录 console 并[配置首次所需的模型](deploy/README.md#模型配置)。开发模式的默认 MCP 服务基址为 `http://127.0.0.1:18787`。
 
 ## 接入 agent
 

@@ -1,5 +1,7 @@
 # 部署
 
+容器方式见 [Docker Compose 部署](docker/README.md)。
+
 在单台 Linux 主机部署、升级和恢复 X2。systemd 运行 server，nginx 提供 console 并代理 API，数据库可自装或使用符合预检要求的内网托管库。
 
 ## 准备

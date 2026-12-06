@@ -6,7 +6,8 @@
 
 | 文档 | 内容 |
 |---|---|
-| [本机试用](../README.md#本机试用) | 本机以开发模式启动 server 和 console |
+| [开发模式](../README.md#开发模式) | 本机以开发模式启动 server 和 console |
+| [Docker Compose 部署](../deploy/docker/README.md) | 本机试用或单机部署、升级、备份与恢复 |
 | [部署](../deploy/README.md) | 单机部署、升级、备份与恢复 |
 | [客户端接入](../clients/README.md) | Claude Code 与 Codex 的 hook 安装和自动检查规则 |
 | [脚本与自写客户端](03-api.md#调用示例) | HTTP 与 MCP 调用示例、鉴权及接口参考 |
