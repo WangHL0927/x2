@@ -13,18 +13,26 @@
 | `npm start` | 启动 server |
 | `npm run migrate` | 应用 `migrations/` 下的数据库迁移 |
 | `npm run user:create -- --name <u> [--tenant <t>] [--reset]` | 创建用户及其个人空间；租户还没有整理用户时，新用户同时成为整理用户。`--reset` 重置密码并撤销现有会话 |
-| `npm run agent:create -- --name <n> --manager <u> [...]` | 创建 agent、agent 空间和可选授权，参数见 [API 参考](../docs/03-api.md#租户空间与项目) |
-| `npm run key:create -- --user <u> \| --agent <n> [--name <label>]` | 为用户或 agent 签发 Bearer key，明文只输出一次 |
+| `npm run agent:create -- --name <n> --manager <u> [--tenant <t>] [--grant <space>:{read\|write}]… [--default-space <space>]` | 创建 Agent、Agent 空间与授权，`--grant` 可重复 |
+| `npm run key:create -- (--user <u> \| --agent <n>) [--tenant <t>] [--name <label>]` | 签发 Bearer key，明文只输出一次 |
 | `npm run tenant:set-automation-user -- [--tenant <t>] <u>` | 设置租户的整理用户 |
 | `npm test` | 运行 `test/**/*.test.ts`（模型调用通常使用 `mockModels`） |
 | `npm run lint` | 类型检查与依赖分层检查 |
 | `npm run typecheck` | 类型检查 |
 
+在 `server/` 下执行。本机命令读取 `.env`，生产环境按[初始化](../deploy/README.md#初始化)加载。以下示例将 `alice` 的个人空间授权给外部 Agent 并设为默认写入空间。
+
+```sh
+npm run agent:create -- --name codex --manager alice \
+  --grant user:alice:write --default-space user:alice
+npm run key:create -- --agent codex --name laptop
+```
+
 ## 迁移
 
 `migrations/` 下的文件按文件名顺序执行。已执行的文件名登记在 `schema_migrations` 表中，`npm run migrate` 跳过已登记的文件。结构变更只追加新迁移。
 
-空库需先由有权限的角色安装 TimescaleDB 和 pgvector 扩展到 `public`，或用有权安装扩展的角色执行迁移。迁移等待单个锁最多 5 秒，失败后可以重跑。
+空库先做[数据库预检](../deploy/README.md#数据库预检)。迁移等待单个锁最多 5 秒，失败后可以重跑。
 
 ## 日志保留
 

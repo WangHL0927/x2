@@ -1,56 +1,58 @@
 # 给 agent 的接入步骤
 
-本文写给 Claude Code 或 Codex，下文统称宿主。用户把 README [接入 agent](../README.md#接入-agent) 里那句话发给宿主后，按下面的步骤在用户本机完成接入。
+按 [README 的委托句](../README.md#接入-agent)在用户本机配置 Claude Code 或 Codex，完成连接、自动提交和跨会话读回验收。
 
 ## 0. 准备
 
-- 准备两项信息：X2 服务地址（如 `https://x2.example.com`）和一把 API key。从用户那句话里取服务地址。
-- 每接入一个 agent（如笔记本上的 Claude Code、台式机上的 Codex），让用户分别创建 agent 身份并签发 key。agent 身份是为接入的 agent 建的账号，key 绑在这个账号上。步骤见 [README 的接入步骤](../README.md#接入-agent)。`--manager` 填用户自己的用户名，`--grant user:<用户名>:write --default-space user:<用户名>` 授予个人空间写权限并将其设为默认空间。
-- API key 是秘密值，由用户自行设置，不要让用户在对话中提供或回显 key。
-  - 从终端启动宿主时（macOS、Linux 相同），让用户在启动它的 shell 中导出 `X2_API_KEY`，需要长期保留就写进 shell 启动文件（如 `~/.zshrc`、`~/.bashrc`）。
-  - 从图形界面启动的宿主可能读不到 shell 启动文件里的变量，需要在宿主实际的启动环境中设置。设完重启宿主，再按第 3 步检查 MCP 连接，不要回显 key。
-- 客户端电脑需要 Node 26 和 git，系统为 macOS 或 Linux。将仓库克隆到任意位置即可。安装器会把脚本复制到宿主的配置目录，安装后可以删除克隆的仓库。
+- 确认服务基址、宿主、hook 范围（全局或项目绝对路径）。固定部署修订使用同一修订的手册和安装器，服务端版本见 `/opt/x2/REVISION`。
+- 客户端需 macOS 或 Linux、Node 26 和 Git。将仓库克隆到本机，安装器会复制运行脚本。
+- 每个宿主用[单独签发的 Agent key](../README.md#接入-agent)。请用户把它设为该宿主实际启动环境中的 `X2_API_KEY`，终端启动时在启动宿主的 shell 中导出。图形界面启动时需核对该进程的环境。分别重启并验证，勿要求用户在对话中提供或回显 key。
 
 ## 1. 配置 MCP
 
-配置 MCP，让宿主运行时从环境变量 `X2_API_KEY` 读取 key。下面的 `<URL>` 是服务地址。
+MCP 为用户级配置，与 hook 的安装范围各自设置。将示例中的 `https://x2.example.com` 替换为服务基址，本机试用使用 server 基址。仅配置用户选定的宿主。
 
-Claude Code（配置目录为 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`）。保留 header 的单引号，让 Claude Code 在运行时展开变量。
+Claude Code 用以下命令。保留 header 的单引号，由宿主展开变量：
 
 ```sh
-claude mcp add --transport http --scope user x2 '<URL>/mcp' --header 'Authorization: Bearer ${X2_API_KEY}'
+claude mcp add --transport http --scope user x2 'https://x2.example.com/mcp' \
+  --header 'Authorization: Bearer ${X2_API_KEY}'
 ```
 
-Codex 在 `${CODEX_HOME:-$HOME/.codex}/config.toml` 里加入以下配置。替换现有 X2 配置时，移除 `[mcp_servers.x2.http_headers]` 中保存的 Authorization。
+Codex 写入 `${CODEX_HOME:-$HOME/.codex}/config.toml`。替换旧配置时移除 `[mcp_servers.x2.http_headers]` 中的 Authorization：
 
 ```toml
 [mcp_servers.x2]
-url = "<URL>/mcp"
+url = "https://x2.example.com/mcp"
 bearer_token_env_var = "X2_API_KEY"
 ```
 
-还需在同一文件的 `[features]` 段加入 `mcp_2026_07_28 = true`，让 Codex 使用 X2 要求的 MCP `2026-07-28` 协议。已有 `[features]` 段时，将这一行加到该段中。
-
-只配置用户实际在用的那一个或两个宿主。
+在同一文件的 `[features]` 段设置 `mcp_2026_07_28 = true`，使用服务要求的 MCP 协议。[协议参考](../docs/03-api.md#mcp)
 
 ## 2. 安装 hook
 
-安装 hook，让宿主在特定时机自动运行检查脚本。在本仓库根目录运行以下命令。将命令里的 `<claude|codex|all>` 替换为第 1 步配置的宿主：`claude`、`codex` 或 `all`。
+从克隆的仓库根目录预演。按用户选择使用对应命令，`--host` 显式填 `claude` 或 `codex`，项目安装替换绝对路径。
 
 ```sh
-node clients/install.mjs --global --host <claude|codex|all> --dry-run
+node clients/install.mjs --global --host claude --dry-run
+node clients/install.mjs --project /path/to/project --host codex --dry-run
 ```
 
-预演（`--dry-run`）后查看将要改动的文件。全局安装会在所选宿主的 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md` 或 `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` 写入路由块，即一段入库提示。其中任一待写入文件是软链、或明显归别人维护时，改用 `--no-route`（只装 hook 和脚本）。确认后去掉 `--dry-run` 执行。
+核对预演路径和实际写入目标（含目录及文件软链）。指令文件由其他流程维护时，用 `--no-route` 重做预演，另外确认已有指令覆盖入库要求。该选项只跳过指令文件，仍会写 hook 配置和脚本。[安装和卸载](README.md#安装)
+
+确认目标后去掉 `--dry-run` 执行。接入 Codex 时，请用户在 Codex 确认信任新 hook，再开新会话。[Codex hooks](https://learn.chatgpt.com/docs/hooks)
 
 ## 3. 验证
 
-检查连接和草稿提交是否正常。
+| 步骤 | 可核对的结果 |
+|---|---|
+| 1. 连接 | 在新会话调用空 `query`。返回 `browse: true` 即连通，即便结果为空。工具缺失先查用户级 MCP 配置和重启。`401` 或鉴权失败查该宿主的 `X2_API_KEY`、key 和 Agent 状态。 |
+| 2. 自动提交 | 同一交互会话先给出真实、可复用且无秘密的约定（如「记住：这个项目的测试只连本机测试库」）。在宿主配置目录的 `x2-intake/state/` 核对该会话生成 `pendingCheck`，下一条消息消费该标记，再查同轮 `submit` 回执。 |
+| 3. 审核 | console「记忆 › 草稿」将「审核状态」设为「全部」，按 Agent 和约定核对草稿及裁决。无草稿时查 hook 范围、信任和提交调用，也可能无合格内容。「审核中」或「待人工」仍待裁决。「已驳回」看原因。「已合并」跟随后续草稿或合并目标。「已通过」打开发布页。 |
+| 4. 读回 | 有实际发布后，新开会话用 `query` 找约定，再用命中 ID 调用 `read` 核对正文。选了第二宿主时，用其独立启动环境和 key 重做连接与读回。在「观测 › 日志 › 查询记录」按读回的 `request_id` 核对两个宿主的 `principal_id` 和 `key_id` 各不相同。 |
 
-- 如果接入了 Codex，让用户在 Codex 里确认信任新 hook，hook 才会生效。见 [Codex hooks 文档](https://learn.chatgpt.com/docs/hooks)。
-- 新开宿主会话，调用 x2 的 `query` 工具（`q` 留空），确认能返回结果，以检查连接和认证。当前会话通常还加载不到新配置的工具。
-- 然后按 [README 的验证步骤](../README.md#验证)检查草稿提交。
+手工调用 `submit` 成功返回 `{draft_id}`，表示已登记草稿。若首轮已主动提交，另用一条约定观察 hook 路径。收录以实际裁决和读回为据。
 
 ## 4. 向用户汇报
 
-向用户说明配置了哪些宿主、安装改动了哪些文件，以及验证结果。不要在汇报里出现 key。
+列出宿主、安装范围、修改文件和各项验证结果。勿附 key。
