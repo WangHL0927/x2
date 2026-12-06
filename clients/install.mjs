@@ -111,6 +111,7 @@ async function run() {
   const { values } = parseArgs({ options: {
     project: { type: 'string' },
     global: { type: 'boolean' },
+    url: { type: 'string' },
     host: { type: 'string', default: 'all' },
     // Names the MCP server whose submit tool the PostToolUse hook watches.
     'mcp-server': { type: 'string', default: product },
@@ -122,6 +123,14 @@ async function run() {
   if (values.global && values.project !== undefined) throw new Error('Choose --project or --global');
   if (!['claude', 'codex', 'all'].includes(values.host)) throw new Error('--host must be claude, codex, or all');
   if (!/^[a-zA-Z0-9_:-]+$/.test(values['mcp-server'])) throw new Error('Invalid MCP server name');
+
+  if (values.url !== undefined) {
+    const url = URL.parse(values.url);
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url?.hostname);
+    if (!url || !(/^https:\/\//i.test(values.url) || (/^http:\/\//i.test(values.url) && local))) {
+      throw new Error('--url must use HTTPS or HTTP on localhost, 127.0.0.1, or [::1]');
+    }
+  }
 
   const project = values.global ? null : resolve(values.project ?? '.');
   const home = homedir();
@@ -159,7 +168,9 @@ async function run() {
       : typeof entry?.command === 'string' && entry.command.includes(` ${shellQuote(triggerPath)} `);
     const commandHook = () => {
       const args = [triggerPath, host.name];
-      if (values['mcp-server'] !== product) args.push(values['mcp-server']);
+      const url = values.global ? values.url : undefined;
+      if (values['mcp-server'] !== product || url) args.push(values['mcp-server']);
+      if (url) args.push(url);
       const command = isClaude
         ? { command: process.execPath, args }
         : { command: [process.execPath, ...args].map(shellQuote).join(' ') };

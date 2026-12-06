@@ -10,7 +10,17 @@ import { MemoryRouter, Outlet, useLocation, useRoutes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Provider } from '@/api/models'
 import { setSession } from '@/api/session'
-import type { Agent, Draft, DraftSummary, Hit, Page, Status, Task, TaskSummary } from '@/api/types'
+import type {
+  Agent,
+  BoardCard,
+  Draft,
+  DraftSummary,
+  Hit,
+  Page,
+  Status,
+  Task,
+  TaskSummary
+} from '@/api/types'
 import type { BuiltinConversation, Conversation } from '@/api/types/agent'
 import { rootContainer, layout as useLayoutConfig } from '@/app'
 import { ErrorBoundary } from '@/components/Exception'
@@ -19,6 +29,7 @@ import Account from '@/pages/Account'
 import Agents from '@/pages/Agents'
 import BuiltinDetail from '@/pages/Agents/BuiltinDetail'
 import Replay from '@/pages/Agents/Replay'
+import Board from '@/pages/Board'
 import Chat from '@/pages/Chat'
 import Drafts from '@/pages/Drafts'
 import DraftDetail from '@/pages/Drafts/DraftDetail'
@@ -68,6 +79,7 @@ const pages: Record<string, React.ComponentType> = {
   './Agents': Agents,
   './Agents/BuiltinDetail': BuiltinDetail,
   './Agents/Replay': Replay,
+  './Board': Board,
   './Chat': Chat,
   './Drafts': Drafts,
   './Drafts/DraftDetail': DraftDetail,
@@ -311,6 +323,19 @@ const status: Status = {
   }
 }
 
+const boardCard: BoardCard = {
+  space: 'global',
+  key: 'fixture-status',
+  name: null,
+  type: 'text',
+  text: 'fixture-board-status',
+  data: null,
+  description: null,
+  expires_at: '2099-01-01T00:00:00Z',
+  updated_at: at,
+  updated_by: { type: 'user', name: user.username }
+}
+
 const envelope = (result: unknown) => Response.json({ code: 0, message: 'ok', result })
 const list = (item: unknown) => ({ items: [item], total: 1 })
 const results: Record<string, unknown> = {
@@ -329,6 +354,7 @@ const results: Record<string, unknown> = {
   },
   '/v1/auth/key-list': { items: [{ id, name: 'fixture-account-key', revoked_at: null }] },
   '/v1/auth/me': user,
+  '/v1/board/list': list(boardCard),
   '/v1/conversation/agent-list': { items: [], total: 0 },
   '/v1/conversation/by-draft': null,
   '/v1/conversation/list': {
@@ -375,6 +401,7 @@ const pageContent: Record<string, () => Promise<unknown>> = {
   },
   '/chat/:id': () => screen.findAllByText('fixture-conversation-detail'),
   '/memory': () => screen.findByRole('link', { name: hit.title }),
+  '/board': () => screen.findByText(boardCard.text),
   '/drafts': () => screen.findByRole('link', { name: draftSummary.title ?? '' }),
   '/drafts/:id': () => screen.findByText('fixture-draft-body'),
   '/tasks': () => screen.findByRole('link', { name: /fixture-task-page/ }),
@@ -496,4 +523,48 @@ it('stays in the console after login with a cross-site redirect', async () => {
   await screen.findByRole('link', { name: hit.title })
   const { pathname, search, hash } = umi.history.location
   expect(pathname + search + hash).toBe('/memory')
+})
+
+it('creates a board card and moves it into ended history after confirmation', async () => {
+  let active: BoardCard | undefined
+  let ended: (BoardCard & { reason: 'deleted'; ended_at: string }) | undefined
+  const key = 'deployment'
+  const value = 'deployment in progress'
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body))
+      if (path === '/v1/board/list') {
+        const item = body.status === 'ended' ? ended : active
+        return envelope(item ? list(item) : { items: [], total: 0 })
+      }
+      if (path === '/v1/board/set') {
+        if (body.space !== 'global' || body.key !== key || body.text !== value || !body.ttl_hours)
+          throw new Error('Invalid card from create form')
+        active = { ...boardCard, key: body.key, text: body.text }
+        return envelope(active)
+      }
+      if (path === '/v1/board/delete') {
+        if (!active || body.space !== active.space || body.key !== active.key)
+          throw new Error('Delete did not address the created card')
+        ended = { ...active, reason: 'deleted', ended_at: at }
+        active = undefined
+        return envelope(ended)
+      }
+      return fixtureResponse(path, init)
+    })
+  )
+  setSession(user)
+  renderRoutes('/board')
+  fireEvent.click(await screen.findByRole('button', { name: messages['board.create'] }))
+  fireEvent.change(await screen.findByLabelText(messages['board.key']), { target: { value: key } })
+  fireEvent.change(screen.getByLabelText(messages['board.text']), { target: { value } })
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }))
+  await screen.findByText(value)
+  fireEvent.click(screen.getByRole('button', { name: messages['common.actions'] }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: messages['board.delete'] }))
+  fireEvent.click(await screen.findByRole('button', { name: /删\s*除/ }))
+  await screen.findByRole('radio', { name: messages['board.ended'] })
+  fireEvent.click(screen.getByText(messages['board.ended']))
+  await screen.findByRole('cell', { name: value })
 })

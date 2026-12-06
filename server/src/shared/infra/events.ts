@@ -18,7 +18,7 @@ type AccessEvent = Event & AuditAttribution & {
 };
 type AuditEvent = TypedEvent & AuditAttribution & {
   space_id: string;
-  fields: { object_type: 'page' | 'draft'; event: string; reason: string; before: unknown; after: unknown; model?: string };
+  fields: { object_type: 'page' | 'draft' | 'board'; event: string; reason: string; before: unknown; after: unknown; model?: string };
 };
 type JobFinished = TypedEvent & {
   type: 'job_finished'; name: string;

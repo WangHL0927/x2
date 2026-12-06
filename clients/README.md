@@ -29,6 +29,8 @@ node clients/install.mjs --global --host codex
 
 用 `--mcp-server` 指定 MCP 配置名，默认 `x2`；名称应与宿主中的配置一致。
 
+全局安装可加 `--url <服务基址>` 开启公告牌拉取，例如 `--global --host codex --url https://x2.example.com`。URL 使用 HTTPS，或本机的 `http://localhost`、`http://127.0.0.1`、`http://[::1]`。项目安装的 hook 不写入 URL。
+
 ## 卸载
 
 按下面的步骤移除安装和配置。
@@ -51,9 +53,15 @@ node clients/install.mjs --global --host codex --uninstall
 
 交互会话中，出现决定、纠正等信号或累计到一定轮数时，hook 安排下一条消息检查；如果没有下一条消息，检查不会发生。后台和可识别的定时任务通常跳过。Claude Code 压缩上下文时还会提示保留未提交的决定与证据。
 
-默认每六轮检查一次；至少两轮且上下文较上次检查增长 80,000 token 时也会检查。可用正整数环境变量 `X2_INTAKE_EVERY_TURNS` 和 `X2_INTAKE_CONTEXT_TOKENS` 调整阈值；设置 `X2_INTAKE_TRIGGER=off` 可关闭自动检查，不影响主动提交。
+默认每六轮检查一次；至少两轮且上下文较上次检查增长 80,000 token 时也会检查。可用正整数环境变量 `X2_INTAKE_EVERY_TURNS` 和 `X2_INTAKE_CONTEXT_TOKENS` 调整阈值；设置 `X2_INTAKE_TRIGGER=off` 会关闭 X2 的全部 hook 注入，手工 MCP 调用仍可使用。
 
 hook 在宿主配置目录的 `x2-intake/state/` 按会话保存状态，出错时放行；卸载保留状态目录。[代码结构](AGENTS.md#结构) · [接入决策](../docs/decisions/05-clients-and-mcp.md)
+
+## 公告牌注入
+
+启用 `--url` 后，确认交互的会话会在用户提交提示词时用宿主环境的 `X2_API_KEY` 拉取可读公告。公告单独成段，时间按本机时区显示，最多 2,000 字符。其余当前卡可通过 MCP `board` 的 `list` 查看。公告内容只提供状态数据，授权以当前用户和宿主规则为准。
+
+请求失败、超时或 hook 剩余时间不足时跳过公告，原有入库检查照常运行。成功输出后在下次请求确认已收到的版本。Claude Code 压缩上下文后在下次拉取请求完整公告。
 
 ## 从旧版升级
 

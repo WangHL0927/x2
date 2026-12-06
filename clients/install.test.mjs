@@ -151,3 +151,22 @@ test('--no-route leaves the instruction files untouched', async t => {
   await assert.rejects(readFile(join(project, 'CLAUDE.md')), { code: 'ENOENT' });
   assert.ok(JSON.parse(await readFile(join(project, '.codex', 'hooks.json'), 'utf8')).hooks.Stop);
 });
+
+test('board URL is recorded only on global hooks and rejects remote HTTP', async t => {
+  const dir = await temp(t);
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: join(dir, 'global-claude'), CODEX_HOME: join(dir, 'global-codex') };
+  const url = 'http://127.0.0.1:18787';
+  install(['--global', '--url', url], env);
+  const claude = JSON.parse(await readFile(join(env.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8'));
+  const codex = JSON.parse(await readFile(join(env.CODEX_HOME, 'hooks.json'), 'utf8'));
+  assert.deepEqual(claude.hooks.UserPromptSubmit[0].hooks[0].args.slice(1), ['claude', 'x2', url]);
+  assert.ok(codex.hooks.UserPromptSubmit[0].hooks[0].command.endsWith(`'codex' 'x2' '${url}'`));
+  const project = join(dir, 'project');
+  install(['--project', project, '--url', url], env);
+  for (const path of [join('.claude', 'settings.json'), join('.codex', 'hooks.json')]) {
+    assert.ok(!(await readFile(join(project, path), 'utf8')).includes(url));
+  }
+  const rejected = node(join(here, 'install.mjs'), ['--global', '--url', 'http://example.test'], { env });
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /--url/);
+});

@@ -450,7 +450,7 @@ test('the official MCP client receives unwrapped results and tool errors', async
     assert.equal(client.getProtocolEra(), 'modern');
     assert.equal(transport.sessionId, undefined);
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(tool => tool.name).sort(), ['feedback', 'intake_standard', 'query', 'read', 'submit']);
+    assert.deepEqual(tools.map(tool => tool.name).sort(), ['board', 'feedback', 'intake_standard', 'query', 'read', 'submit']);
     const intake = (await readFile(new URL('../prompts/intake.md', import.meta.url), 'utf8')).replace(/\r\n?/g, '\n').trim();
     assert.match(intake, /^## What belongs in memory$/m);
     assert.match(intake, /^## How to write the draft$/m);
@@ -530,10 +530,10 @@ test('the official MCP client receives unwrapped results and tool errors', async
       return child.stdout.trim();
     }
     assert.equal(hook({ hook_event_name: 'UserPromptSubmit', prompt: 'Remember this fixture' }), '');
-    const stop = JSON.parse(hook({ hook_event_name: 'Stop' }));
-    assert.equal(stop.decision, 'block');
-    assert.match(stop.reason, /U\+200B/);
-    const [seen] = JSON.parse(stop.reason.split('\n').at(-1));
+    assert.equal(hook({ hook_event_name: 'Stop' }), '');
+    const next = JSON.parse(hook({ hook_event_name: 'UserPromptSubmit', prompt: 'Continue the fixture' }));
+    assert.equal(next.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
+    const [seen] = JSON.parse(next.hookSpecificOutput.additionalContext.split('\n').at(-1));
     assert.deepEqual(seen, { id, title: page.title, rev: page.rev, request_id: page.request_id });
     assert.equal(hook({ hook_event_name: 'Stop', stop_hook_active: true }), '');
 
@@ -689,4 +689,50 @@ test('wrong feedback queues a correction only from a console session', async () 
   const cookie = cookieFrom(await login());
   result(await browser('POST', '/v1/feedback/submit', { cookie, payload }));
   assert.equal(await corrections(), 1);
+});
+
+test('board MCP sets, lists and deletes cards and reports permission and expiry errors', async () => {
+  const space = 'team:mcp/scope';
+  const { id } = (await db.one<{ id: string }>("select id from space where kind = 'team' and name = 'mcp/scope'"))!;
+  const { principal_id: readerId } = (await db.one<{ principal_id: string }>(
+    "select principal_id from api_key where name = 'test-restricted'"))!;
+  await db.query("insert into space_grant values ($1, 'agent', $2, 'read')", [id, readerId]);
+  const input = { space, key: 'board-status', text: 'Build\nready\u200b', ttl_hours: 1 };
+  const proto = '2026-07-28';
+  async function call(args: object, key = agent) {
+    const reply = await app.inject({
+      method: 'POST', url: '/mcp', headers: {
+        authorization: 'Bearer ' + key, accept: 'application/json, text/event-stream',
+        'MCP-Protocol-Version': proto, 'Mcp-Method': 'tools/call', 'Mcp-Name': 'board'
+      },
+      payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+        name: 'board', arguments: args, _meta: {
+          'io.modelcontextprotocol/protocolVersion': proto,
+          'io.modelcontextprotocol/clientCapabilities': {}
+        }
+      } }
+    });
+    assert.equal(reply.statusCode, 200, reply.body);
+    const result = reply.json().result;
+    return { isError: result.isError === true, value: JSON.parse(result.content[0].text) };
+  }
+  const set = await call({ op: 'set', ...input });
+  assert.equal(set.isError, false);
+  assert.deepEqual(set.value, {
+    space, key: input.key, name: null, type: 'text', text: 'Build ready', data: null, description: null,
+    expires_at: set.value.expires_at, updated_at: set.value.updated_at,
+    updated_by: { type: 'agent', name: 'test-agent' }
+  });
+  assert.ok(Date.parse(set.value.expires_at) > Date.parse(set.value.updated_at));
+  assert.deepEqual((await call({ op: 'list', space }, restricted)).value, { items: [set.value] });
+  const denied = await call({ op: 'set', ...input }, restricted);
+  assert.equal(denied.isError, true);
+  assert.equal(denied.value.details.reason, 'space_read_only');
+  assert.equal(denied.value.code, errorCodes.space_read_only.code);
+  const invalid = await call({ op: 'set', space, key: 'missing-expiry', text: 'status' });
+  assert.equal(invalid.isError, true);
+  assert.equal(invalid.value.details.reason, 'invalid_input');
+  assert.equal(invalid.value.details.fields[0].field, 'expires_at');
+  assert.deepEqual(await call({ op: 'delete', space, key: input.key }), set);
+  assert.deepEqual(await call({ op: 'list', space }), { isError: false, value: { items: [] } });
 });

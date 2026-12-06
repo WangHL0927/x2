@@ -22,6 +22,7 @@ export default [
       { path: '/memory/:id', name: 'page', hideInMenu: true, component: './PageDetail' }
     ]
   },
+  { path: '/board', name: 'board', icon: 'dashboard', component: './Board' },
   { path: '/agents', name: 'agents', icon: 'robot', component: './Agents' },
   {
     path: '/agents/:id',

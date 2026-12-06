@@ -26,6 +26,10 @@ console 用户可以按权限人工裁决。
 按页 ID 读取正文，已并入其他页的旧页仍可按原 ID 读取。
 [检索](decisions/04-retrieval.md) · [查询与读取 API](03-api.md#记忆查询与读取)
 
+## 公告牌
+
+公告牌按空间共享有到期时间的短状态。Agent 通过 MCP 读写，console 通过 HTTP 管理，配置了服务地址的全局 hook 在交互提示词提交时通过 HTTP delta 拉取并注入。[公告牌](decisions/11-board.md)
+
 ## 后台任务
 
 除审核外，服务还在后台更新向量索引、处理整理任务并维护指标。

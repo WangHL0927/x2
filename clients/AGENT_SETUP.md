@@ -38,6 +38,8 @@ node clients/install.mjs --global --host claude --dry-run
 node clients/install.mjs --project /path/to/project --host codex --dry-run
 ```
 
+用户选择全局公告牌注入时，在预演和安装命令中加 `--url <服务基址>`。服务基址须为 HTTPS 或本机 HTTP（`localhost`、`127.0.0.1`、`[::1]`），使用同一宿主环境的 `X2_API_KEY`。项目 hook 不带 URL。
+
 核对预演路径和实际写入目标（含目录及文件软链）。指令文件由其他流程维护时，用 `--no-route` 重做预演，另外确认已有指令覆盖入库要求。该选项只跳过指令文件，仍会写 hook 配置和脚本。[安装和卸载](README.md#安装)
 
 确认目标后去掉 `--dry-run` 执行。接入 Codex 时，请用户在 Codex 确认信任新 hook，再开新会话。[Codex hooks](https://learn.chatgpt.com/docs/hooks)
@@ -50,6 +52,8 @@ node clients/install.mjs --project /path/to/project --host codex --dry-run
 | 2. 自动提交 | 同一交互会话先给出真实、可复用且无秘密的约定（如「记住：这个项目的测试只连本机测试库」）。在宿主配置目录的 `x2-intake/state/` 核对该会话生成 `pendingCheck`，下一条消息消费该标记，再查同轮 `submit` 回执。 |
 | 3. 审核 | console「记忆 › 草稿」将「审核状态」设为「全部」，按 Agent 和约定核对草稿及裁决。无草稿时查 hook 范围、信任和提交调用，也可能无合格内容。「审核中」或「待人工」仍待裁决。「已驳回」看原因。「已合并」跟随后续草稿或合并目标。「已通过」打开发布页。 |
 | 4. 读回 | 有实际发布后，新开会话用 `query` 找约定，再用命中 ID 调用 `read` 核对正文。选了第二宿主时，用其独立启动环境和 key 重做连接与读回。在「观测 › 日志 › 查询记录」按读回的 `request_id` 核对两个宿主的 `principal_id` 和 `key_id` 各不相同。 |
+
+启用公告牌时，选一张该主体可读的有效卡，在交互会话提交提示词后核对 hook 的独立公告段。设置 `X2_INTAKE_TRIGGER=off` 会关闭公告和入库检查等全部 X2 hook 注入。[公告牌注入](README.md#公告牌注入)
 
 手工调用 `submit` 成功返回 `{draft_id}`，表示已登记草稿。若首轮已主动提交，另用一条约定观察 hook 路径。收录以实际裁决和读回为据。
 
