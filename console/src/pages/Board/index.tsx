@@ -127,7 +127,7 @@ export default function Board() {
           />
           <Select
             aria-label={t({ id: 'board.space' })}
-            className="app-filter-select"
+            className="app-filter-select app-select-wide"
             allowClear
             placeholder={t({ id: 'board.allSpaces' })}
             value={space}
