@@ -10,15 +10,15 @@
 
 ## 安装
 
-先在 Claude Code 或 Codex 中配置 X2 MCP 连接。
+先[配置用户级 MCP](AGENT_SETUP.md#1-配置-mcp)，再选 hook 范围。
 
-在 macOS 或 Linux 的仓库根目录运行以下命令，需要 Node 26。客户端支持见[客户端与 MCP](../docs/decisions/05-clients-and-mcp.md)。
+在 macOS 或 Linux 的仓库根目录执行，需要 Node 26。以下两组按原宿主和范围选择，项目安装替换绝对路径，预演后核对实际写入目标。
 
 ```sh
-node clients/install.mjs --project /path/to/project --dry-run
-node clients/install.mjs --project /path/to/project
-node clients/install.mjs --global
+node clients/install.mjs --project /path/to/project --host claude --dry-run
+node clients/install.mjs --project /path/to/project --host claude
 node clients/install.mjs --global --host codex --dry-run
+node clients/install.mjs --global --host codex
 ```
 
 用 `--host claude|codex|all` 选择要安装或卸载的客户端，默认是 `all`。指定单个客户端时，预演（`--dry-run`）和写入都只处理它的文件和路由块。
@@ -33,17 +33,19 @@ node clients/install.mjs --global --host codex --dry-run
 
 按下面的步骤移除安装和配置。
 
-1. 在仓库根目录运行安装器卸载对应安装；可用 `--host claude|codex|all` 选择客户端，项目安装与全局安装分别执行：
+在仓库根目录运行安装器，沿用安装时的 `--host` 和范围：
 
-   ```sh
-   node clients/install.mjs --project /path/to/project --uninstall
-   node clients/install.mjs --global --uninstall
-   ```
+```sh
+node clients/install.mjs --project /path/to/project --host claude --uninstall
+node clients/install.mjs --global --host codex --uninstall
+```
 
-2. 移除 Claude Code 或 Codex 里的 X2 MCP 配置：Claude Code 运行 `claude mcp remove x2 --scope user`；Codex 从 `${CODEX_HOME:-$HOME/.codex}/config.toml` 删除 `[mcp_servers.x2]` 配置及其子表。
-3. 从设置它的 Claude Code 或 Codex 启动环境和 shell 启动文件中移除 `X2_API_KEY`，并重启对应客户端。
-4. 可选：在 console 的「Agent」中打开该 agent，在「访问密钥」吊销对应 key。吊销后使用该 key 的其他客户端也将无法连接。
-5. 如不再需要，可手工删除对应客户端配置目录下的 `x2-intake/state/` 状态目录。
+如不再需要，手工删除对应宿主配置目录的 `x2-intake/state/`。
+
+### 移除 MCP
+
+- Claude Code 执行 `claude mcp remove x2 --scope user`。Codex 从 `${CODEX_HOME:-$HOME/.codex}/config.toml` 删除 `[mcp_servers.x2]` 及其子表。使用自定义配置名时替换 `x2`。
+- 从该宿主的启动环境移除 `X2_API_KEY` 并重启宿主。需关闭该 key 的服务端访问时，在 console [吊销密钥](../deploy/README.md#运行中)。
 
 ## 自动检查
 

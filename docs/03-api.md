@@ -9,7 +9,7 @@
   - `code` 是下表登记的数字业务码，`details.reason` 是同一条记录的名称。
   - `details` 为 `{reason, fields?, context?, retry_after_seconds?}`。HTTP 400 的通用入参校验使用 `invalid_input`；有专门错误码的校验（如 `invalid_tag`、`mixed_space`）直接返回该码。`fields` 每项为 `{field, reason, message?}`，字段原因取值为 `required`、`unsupported`、`empty_patch`、`invalid`。
   - `message` 只给人看，程序不得拿它做分支判断。
-- 外层 `request_id` 用于请求追踪，取请求头 `X-Request-Id` 或由服务端生成。query 和 read 的结果正文包含 `request_id`。有 `log_access` 记录时，可用该结果 ID 归属反馈。调用方传入追踪头时，服务端另分配结果 ID，每份结果可单独归属。
+- HTTP 信封的 `request_id` 用于请求追踪，取请求头 `X-Request-Id` 或由服务端生成。反馈取 query 或 read 结果正文的 `request_id`。传入追踪头时，或同一 MCP 请求内已有一次 query/read 调用时，服务端另分配结果 ID。
 - 分页：`page`（默认 1）和 `rows` 放在请求体顶层。草稿列表筛选使用 `filters`，记忆检索参数直接放在顶层。
   - `/draft/list` 和 `/space/list` 的 `rows` 默认 100，上限 1000，`result` 包含 `{items, total}`。
   - `/memory/query` 的 `rows` 默认 5，上限 50，`result` 含 `request_id`、`pinned`、`hits`、`total` 和可选的 `browse`、`degraded`。
@@ -144,9 +144,9 @@
 | `POST /page/related` | `{id}` | 返回最多 5 条调用者可见的相关记忆 |
 | `POST /page/tags/set` | `{id, tags, locked?, expected: {tags, tags_locked}}` | 用户主体。要求页面有效且所在空间可写。返回 `{tags, tags_locked}` |
 | `POST /space/list` | `{page?, rows?}` | 每项为 `{id, space, access, page_count}`。页数含归档页，排除已删除页 |
-| `POST /draft/submit` | 见草稿提交字段 | 提交草稿 |
-| `POST /draft/list` | `{page?, rows?, sort?, filters?}` | 用户。分页列出可读空间的草稿，筛选和返回格式见下文 |
-| `POST /draft/get` | `{id}` | 用户。读取可见空间内的草稿，含 `can_review` |
+| `POST /draft/submit` | [草稿提交字段](#草稿提交与审核) | 提交草稿，返回 `{draft_id}` |
+| `POST /draft/list` | `{page?, rows?, sort?, filters?}` | 用户主体。分页列出可读空间的草稿，筛选和返回格式见下文 |
+| `POST /draft/get` | `{id}` | 用户主体。读取可读空间内的草稿及裁决，含 `can_review` |
 | `POST /draft/approve` | `{id, reason}` | 用户。通过可写空间内的草稿，返回 `{state, decision, page_id}`（驳回、改判同） |
 | `POST /draft/overrule` | `{id, reason}` | 用户。将可写空间内 AI 驳回的草稿改为收录，见下文 |
 | `POST /draft/requeue` | `{ids}` | 用户。将选中的待人工草稿重新送审，每次最多 100 条，返回 `{requeued}` |
@@ -216,7 +216,7 @@
 - 用户可访问列表、按草稿或任务定位和回放，均按处理对象所在空间的读权限过滤。不可见的草稿、任务或会话返回 404。回放保留运行记录，隐藏包含其他不可读空间内容的整次运行消息。
 - `/conversation/agent-list` 返回 `{items, total}`。`page` 从 1 起，`rows` 默认 30、上限 100，按 `(updated_at, id)` 倒序。每项共有 `{id, title, state, updated_at, duration_ms, steps, tokens}`。审核员会话带 `draft_id`，整理员会话带 `task_id`、`kind`（`consolidate` 或 `correct`）和 `page_count`。状态取当前草稿或任务状态，耗时、步数和 token 取最新运行。步数按模型回复计，尚无耗时或 token 记录时为 `null`。
 - `/conversation/agent-get` 返回 `{id, agent_id, agent_name, title, updated_at, duration_ms, steps, tokens, messages, runs, files}` 和处理对象的 `draft_id` 或 `task_id`。`files` 是工作目录中按路径排序的 `{path, content}`。工作目录可能含有不可读空间的内容时，隐藏文件及受影响的运行消息。消息格式与对话相同，`tool_calls` 的元素可带 `analysis: {requests, tokens, status}`。运行另带 `attempt` 和 `profile_rev`，按尝试顺序返回。租约过期的运行记为 `failed`，错误码为 `interrupted`。审核裁决的 `decision.run_id` 指向应用该裁决的运行。
-- 常规草稿审核、修订、合并正文及整理稿审核均使用内置会话。审核后的修订或合并共用本次运行的请求额度和 30 分钟时限。重试沿用会话并附上工作目录的文件清单。
+- 常规草稿审核、修订、合并正文及整理稿审核均使用内置会话，重试沿用会话。[运行与预算](decisions/07-builtin-agents.md#决定)
 
 ### 记忆查询与读取
 
@@ -228,12 +228,13 @@
 - 非空查询的 `q` 会发给 embedding 服务。草稿在审核找相关页时，标题加正文开头（合计约 800 个字符）也会发给 embedding 服务。
 - `sort: "updated"` 按页的 `updated_at` 倒序，以 ID 打破同时间的并列。`project` 接受项目名，`project_only: true` 要求提供 `project`。console 记忆页的 URL 使用项目 ID，查询时传该 ID 对应的当前项目名。`has_negative_feedback: true` 仅匹配当前版本已有负面质量反馈的页。`needs_review: true` 仅匹配当前版本有质量反馈，或最近一次修正任务失败或返回 `no_change` 的有效页。所有筛选在分页前执行。
 - `change` 在 `rev = 1` 时为 `created`，其余为 `updated`。`absorbed_count` 统计调用者可见空间里被并入该页的归档页。
-- `/page/get` 按 ID 读取可见的当前页。已删除页返回 404。结果含 `request_id, id, kind, title, space, projects, status, rev, body, next_offset, updated_at, tags` 及 console 所需的 `tags_locked, evidence_snippet, feedback, recalls_30d`。正文偏移按 Unicode 字符计，每次最多返回 100,000 个字符，`next_offset` 为空表示读完。续读（`offset > 0`）时传入首次读到的 `rev`；页已改版则返回 409 `page_changed`，`details.context.rev` 为当前版本，应从头重读。
+- `/page/get` 按 ID 读取可见的当前页。已删除页返回 404。结果含 `request_id, id, kind, title, space, projects, status, rev, body, next_offset, updated_at, tags` 及 console 所需的 `tags_locked, evidence_snippet, feedback, recalls_30d`。正文偏移按 Unicode 字符计，每次最多 100,000 个字符，`next_offset` 为空表示读完。
+- REST 和 MCP 续读仅在 `offset > 0` 且传入的 `rev` 与当前版不同时报 `page_changed`。HTTP 为 409（`details.reason` 和 `details.context.rev`）。MCP 为 `isError: true`（文本 JSON 的 `reason` 和 `context.rev`）。冲突后从头读。省略 `rev` 会按当前版截取，可能拼接到不同版本的正文。
 - 被并入页按 ID 读取时返回自己的归档内容与版本。若调用者能看到并入目标，REST 和 MCP 均附 `superseded_by: {id, title, status}`。目标已删除时附 `{id, status: "deleted"}`，不带标题。
 - `origin` 为 `{kind: "draft", draft_id, submitter}`、`{kind: "hidden"}` 或 `{kind: "system"}`。关联草稿及其原草稿均可见时才显示草稿身份和来源。`submitter` 为 `{type, id, name}`。正式页没有关联草稿时标为系统写入。REST 另给 `evidence_snippet`：来源草稿证据里第一条非空摘录，没有时为 null。
 - `feedback` 按当前版本和类型计数。console 的 `recalls_30d` 按租户和页面汇总最近 30 个 UTC 自然日（含今天）的 `page_recalls`，无记录时为 0。
 - `/page/related` 返回 `{items: [{id, title}]}`。候选为调用者可见的有效页，排除当前页。先选标题在正文中出现的页（`reference`，标题至少 4 个字符，忽略大小写），再按共享标签数选页（`tag`），最后选共享项目的页（`project`）。同优先级按更新时间倒序、ID 升序排列。
-- query 与 read 异步写入 `log_access`。query 日志原样保存 `q`，并记录实际命中的 ID、版本和命中数。`project_only`、`kind`、`has_negative_feedback: true` 或 `needs_review: true` 的筛选请求没有结果归属记录。
+- query 与 read 异步写入访问日志。query 日志原样保存 `q`，并记录实际返回的 ID、版本和命中数。单独按 `kind` 筛选仍可归属。`project_only`、`has_negative_feedback` 或 `needs_review` 为真时跳过记录。
 
 ### 页面标签
 
@@ -243,8 +244,8 @@
 ### 批量反馈
 
 - 提交 `{items, session_id?}`。每批 1–50 条，每项为 `{page_id, rev, type, note?, request_id?}`。支持当前版本及之前的版本号，范围为 `1 ≤ rev ≤ page.rev`。
-- `helpful` 和 `irrelevant` 要求 `request_id`。质量反馈包括 `wrong`、`stale`、`conflict`、`superseded`，说明和结果 ID 选填。传入结果 ID 时，服务端校验七天内的结果归属和实际返回版本。
-- 返回顺序对应的 `{items}`。成功项为 `{accepted: true}`，拒收项为 `{code, message, reason, fields?, context?}`。相关性反馈按结果与页去重，质量反馈按凭据或会话用户、会话、页、版本、类别去重。只有 console 会话中新写入并附说明的质量反馈会触发纠错任务。
+- `helpful` 和 `irrelevant` 要求结果正文的 `request_id`。质量反馈包括 `wrong`、`stale`、`conflict`、`superseded`，说明和结果 ID 选填。带结果 ID 时，须有过去 168 小时内的唯一访问记录，且与反馈使用同租户、同主体、同 key（会话同为无 key），页 ID 和版本须在该结果中。日志异步写入，紧接调用可能收到 `request_not_found`。
+- 返回顺序对应的 `{items}`。成功项为 `{accepted: true}`，拒收项为 `{code, message, reason, fields?, context?}`。相关性反馈按结果与页去重，质量反馈按凭据或会话用户、会话、页、版本、类别去重。只有 console 会话中新写入并附说明的质量反馈可触发纠错任务。
 
 ### 草稿提交与审核
 
@@ -257,17 +258,17 @@
 - 创建时必须附 1–5 个标签。标签经 NFKC、空白合并和小写转换后去重，长度为 1–32 个 Unicode 码点，不含逗号、换行、NUL 或孤立代理项。无效标签和去重后超过 5 个标签分别返回 400 `invalid_tag` 和 `too_many_tags`。
 - 只改标签的更新返回 400 `tags_server_managed`。
 - 草稿还可指定 `space`、`projects`、`explicit`、`source_type`、`evidence` 和 `idempotency_key`。`projects` 接受项目小写名称。新建省略 `projects` 或新建与更新传空数组时，服务端在发布时关联租户的默认项目。更新省略 `projects` 时保留原归属。更新和删除省略 `space` 时，使用可见目标页所在空间。`evidence` 每项为 `{locator, snippet?, observed_at?}`。
-- `source_type` 为 `user_quote`、`tool_verified` 或 `agent_inference`，默认 `agent_inference`。服务端先校验权限、目标与版本，不合格的草稿直接驳回；合格草稿交模型审核。`explicit`、`source_type` 和证据只作为审核参考，不能直接放行。console 会话中的用户可传 `decide: "approve"`（须带 `reason`），在同一事务内提交并以人工身份批准发布，发布冲突返回 409 `publication_failed`，事务回滚。用 key 调用时该字段返回 400 `invalid_input`，`fields` 中的 `decide` 标为 `unsupported`。
+- 提交时同步校验入参、空间写权限和目标页归属。提交指向已归档页的 update 返回 409 `target_not_active`。普通提交成功后进入 `pending`，由后台校验 `base_rev` 等条件并裁决，裁决后才可能发布。证据、`explicit` 和 `source_type` 供审核参考。后者取 `user_quote`、`tool_verified` 或 `agent_inference`（默认）。
+- console 会话中的用户可带 `decide: "approve"` 和 `reason`，在同一事务内提交并人工批准发布。发布冲突返回 409 `publication_failed` 并回滚。使用 API key 调用时传入 `decide` 返回 `invalid_input`（HTTP 400，字段原因为 `unsupported`）。
 - MCP 另有只读工具 `intake_standard`，返回 `{text}`，包含提交流程及服务端审核员当前使用的入库标准。每个会话在首次 `submit` 前调用一次。
-- REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试时，规范化后的提交内容相同则返回原草稿 ID，内容不同则报 `idempotency_key_reused`（REST 为 409）。
+- REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且仍可写原空间时，规范化内容相同则返回原草稿 ID，内容不同则报 `idempotency_key_reused`（HTTP 409）。有原空间读权限的用户主体可通过 `/draft/get` 查状态与裁决。
 - 服务端忽略草稿提交中的未知键，包括 `proposed` 和 `evidence` 条目里的未知键。缺少必填字段时返回 400 `invalid_input`，字段原因为 `required`。删除时传入 `proposed` 同样返回 400 `invalid_input`，`proposed` 标为 `unsupported`。
 - REST 与 MCP 提交的 `proposed.kind` 和审核修订的 `kind` 只接受 `rule`、`knowledge`。服务端发布时保留审核通过的 `rule`。其余页若发布后 `rev = 1` 且完整正文不足 300 个 Unicode 字符，写为 `fragment`，否则写为 `knowledge`。
 - `/draft/list` 默认按 `created_at` 倒序，可选 `decided_at`。支持 `filters.state`、`kind`、`q`、`submitter`、`project`。草稿有 `pending`、`queued_human`、`approved`、`merged`、`rejected` 五种状态，状态筛选可传一个值或数组。`kind` 筛选接受三种分类，优先用拟议类别，缺省时用目标页当前类别。提交主体筛选为 `["user:<id>", "agent:<id>"]` 格式的数组。`project` 接受项目 ID 或 ID 数组，console 草稿页的 URL 也使用项目 ID。列表与详情中的 `submitter` 为 `{type, id, name}`，并返回 `channel`。
 - `/draft/list` 返回 `{items, total}`，每项含 `id, op, state, title, proposed, target, submitter, channel, created_at, decided_at, merge_target_id, merge_target_title`。`proposed.kind` 无拟议类别时为 `null`，`target` 为 `{kind}`，无目标页时为 `null`。`/draft/get` 按空间权限显示来源、关联页、后续草稿和裁决详情。后续草稿由顶层 `followup_draft` 返回，形状为 `{id, title}`，没有后续草稿或其空间不可读时为 `null`。`/draft/get` 的 `page_titles` 以页 ID 为键，返回当前裁决里可见的重复页、冲突页和目标页标题。
 - 裁决的 `reviewer` 为 `{type, id, name}`，规则裁决时为 null。`reviewer_type` 标为 `human`、`ai` 或 `rule`。AI 审核产生裁决时，如已确定提示词版本，`decision.prompt_version` 记录该版本，审计也随裁决保存该值。
-- 审核输入提供目标页和相关页清单，审核员按需用 `read` 读取正文。普通草稿按模型上下文窗口估算是否提供正文；超过预算时提供小节目录。整理稿均提供小节目录，正文用 `read_draft` 分段读取。整理稿审核另外提供原页清单，供逐页对照。
-- `submit_verdict` 引用本次运行初始清单或 `query`、`read` 实际返回的页。修订和合并正文使用 `submit_revision`、`submit_merge`，提交按顺序拼接的 `sections` 或完整的 `body`（最多 8,000 字符）。
-- 自动审核失败按 30 秒起指数退避，遵守服务商的 `Retry-After`。判断类、容量或额度类（`context_budget`、`ai_context_exceeded`、`run_request_quota`、`run_deadline`、`run_stage_budget`）与删除依据过期（`delete_coverage_stale`）错误累计三次时按 `ai_failed` 驳回。配置错误与临时错误不计入，草稿留在 `pending` 按指数退避（封顶 1 小时）一直重试，`review_error` 保留最近一次原因。审核失败不再转 `queued_human`。审核向量化失败的原因包括 `embedding_not_configured`、`embedding_auth_failed` 和 `embedding_failed`，均按临时或配置错误留在待审重试。
+- 审核流程见[内置 agent](decisions/07-builtin-agents.md#决定)，内置工具的参数见 [审核工具定义](../server/src/ai/review-ai.ts)。
+- 自动审核失败后按 30 秒起指数退避，指数部分封顶 1 小时，服务商的 `Retry-After` 可延长等待。判断类（`ai_invalid_json`、`ai_invalid_response`、`ai_invalid_references`）、容量或额度类（`context_budget`、`ai_context_exceeded`、`ai_output_truncated`、`run_request_quota`、`run_deadline`、`run_stage_budget`）及 `delete_coverage_stale` 累计三次按 `ai_failed` 驳回。配置或临时错误（含 `embedding_not_configured`、`embedding_auth_failed`、`embedding_failed`）不计入，留在 `pending` 重试。`review_error` 保留最近一次失败原因，审核失败不转 `queued_human`。
 - 用户可通过或驳回 `pending`、`queued_human` 草稿，可将待人工草稿送回 `pending`。`/draft/requeue` 返回 `{requeued}`。
 - 收录写入正式页并在裁决保留 `page_id`。页内容变化和删除递增 `rev`。普通裁决遇到 `conflict`（如 `base_rev` 已过期）或 `target_not_active` 时，草稿记为 `rejected`，`decision.reason` 保留原错误码。合并或取代会生成后续更新草稿，原草稿标为 `merged`。审核修订后的正文留在 `decision.revision.body`。
 - 用户可改判 AI 驳回的创建、更新或整理。改判发布遇到上述错误时返回 409 `publication_failed`，具体原因为 `details.context.reason`，审计记为 `overrule_failed`。创建或更新保留原裁决。整理草稿记为 `rejected`，保留原错误码，并将原裁决放在 `decision.prior_review`。成功改判也保留 `decision.prior_review`。
@@ -279,7 +280,7 @@
 - 各页所在空间必须可写。页数不满足要求或页跨空间时分别返回 400 `invalid_page_count`、`mixed_space`。其他结果包括 409 `page_pinned`、`page_not_active`、`task_overlap`，403 `space_read_only` 或 404 `not_found`。任务状态不允许重试或放弃时返回 409 `task_state_invalid`。
 - 列表按 `created_at desc, id desc` 排序，返回 `{items, total}`。第一页从 1 起，默认每页 20 条，最多 100 条。`state` 可传一个值或数组，取值为 `queued`、`running`、`done`、`failed`、`dismissed`。
 - 任务条目含 `id, kind, state, space, pages: [{id, title}], input, attempts, result, draft, can_dismiss, can_retry, created_at`。`input` 只公开 `instruction`。`draft` 为本次任务完成时生成的草稿，包含 `id`、`state` 及可选的 `reason`、`page`，本次未生成草稿时为 null。`result` 为 `{no_change: true, reason}`、`{error}`、`{tags}` 或 null。刷新成功时，任务完成并在 `result.tags` 返回写入后的标签。两个操作标记按当前状态和租约计算，实际重试或放弃仍要求空间可写。
-- `/task/summary` 返回扫描日期、错误和按可读空间统计的整理计数。修正任务的当前写入限制见[整理与维护任务](decisions/06-upkeep-tasks.md)。
+- `/task/summary` 返回扫描日期、错误和按可读空间统计的整理计数。修正任务写入前复核权限与页版本，见[整理与维护任务的决定](decisions/06-upkeep-tasks.md#决定)。
 - 草稿接口对任务生成的稿件附 `task: {id, kind}`。未终结整理草稿的详情另附 `consolidate_pages: [{id, base_rev, title?, body?}]`，当某一原页无法按原版本对比时，省略该页的标题及正文。`consolidate`、`absorbed`、`task_id` 仅供服务端生成草稿。外部提交的 `op` 为 `consolidate` 时返回 400，额外传入的 `absorbed` 和 `task_id` 按未知键忽略。提交指向已归档页的新 update 返回 409 `target_not_active`。
 
 ### 运行状态

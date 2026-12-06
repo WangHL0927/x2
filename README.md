@@ -2,6 +2,8 @@
 
 自部署的 agent 共享记忆服务。
 
+[本机试用](#本机试用)（开发模式） · [Linux 单机部署](deploy/README.md)
+
 ## 为什么
 
 同时用 Claude Code、Codex 等多个 agent 时，记忆各自独立：在一个 agent 里定下的约定、踩过的坑，换个 agent 还得重讲。X2 让它们共用一个记忆库，写入前先审核，避免重复、矛盾和过时的内容越积越多。
@@ -20,53 +22,57 @@
 
 ## 本机试用
 
-用开发模式在本机跑起来。部署到服务器见[部署说明](deploy/README.md)，完成后从「接入 agent」继续。
+准备 Node 26、OpenSSL、psql、OpenAI 兼容的模型服务和[通过预检的空开发库](deploy/README.md#数据库预检)。开发库单独创建，[测试库命令](server/README.md#测试)仅作同镜像参考。
 
-需要 Node 26、OpenAI 兼容的模型服务，以及装好 TimescaleDB 2.24.0 和 pgvector（`public` schema）的空 PostgreSQL 18 库。
+首次从仓库根目录准备 server，随后在 `server/.env` 中填写开发库的 `DATABASE_URL`。
 
 ```sh
-# server
-cd server && npm ci
-cp .env.example .env                          # 填写 DATABASE_URL
-sed -i.bak "s|^X2_SECRET_KEY=$|X2_SECRET_KEY=$(openssl rand -base64 32)|" .env && rm .env.bak
-npm run migrate
-npm run user:create -- --name alice           # 从标准输入读密码
-npm start                                     # 127.0.0.1:18787
+cd server && npm ci && (
+  set -e
+  umask 077
+  cp -n .env.example .env
+  secret=$(openssl rand -base64 32)
+  sed -i.bak "s|^X2_SECRET_KEY=$|X2_SECRET_KEY=$secret|" .env
+  rm .env.bak
+)
+```
 
-# console（另开终端）
+在 `server/` 初始化并启动。替换示例用户名 `alice`，从标准输入提供至少 12 个字符的密码。
+
+```sh
+npm run migrate &&
+  npm run user:create -- --name alice &&
+  npm start
+```
+
+另开终端，从仓库根目录启动 console。
+
+```sh
 cd console && npm ci && npm run dev
 ```
 
-登录 console 后，在「设置 › 模型供应商」添加供应商并设置向量模型（需返回 1024 维向量），再在「Agent」里为审核员、整理员和对话助手选模型（需支持工具调用，对话还需流式输出）。
+打开开发终端显示的地址，登录 console 并[配置首次所需的模型](deploy/README.md#模型配置)。本机 MCP 服务基址默认为 `http://127.0.0.1:18787`。
 
 ## 接入 agent
 
-每个 agent 用自己的身份和 key。本机试用时在 `server/` 下执行：
+本机和服务器共用 console 签发路径，每个宿主各用一个 Agent 身份和一把 key。
 
-```sh
-npm run agent:create -- --name claude-code --manager alice \
-  --grant user:alice:write --default-space user:alice
-npm run key:create -- --agent claude-code --name laptop   # key 只显示一次
-```
+1. 「Agent › 外部 › 新建 Agent」，输入名称并保存，再点该行的「管理」。
+2. 「空间授权」选登录用户的「个人 · 用户名」空间，选「读写」并点「添加授权」，再将该空间选为「默认写入空间」。
+3. 「访问密钥 › 创建密钥」，填写名称并保存只显示一次的 key，在对应[宿主的启动环境](clients/AGENT_SETUP.md#0-准备)设为 `X2_API_KEY`。
 
-服务器上执行：
+[CLI 备选](server/README.md#命令) · [生产环境加载方式](deploy/README.md#初始化)
 
-```sh
-cd /opt/x2/server && sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run agent:create -- --name claude-code --manager alice --grant user:alice:write --default-space user:alice'
-cd /opt/x2/server && sudo -u x2 sh -c 'set -a; . /etc/x2/x2.env; set +a; npm run key:create -- --agent claude-code --name laptop'
-```
-
-其他 agent 换个 `--name` 照做。`--grant` 和 `--default-space` 让 agent 把记忆写进用户的个人空间。
-
-在客户端机器上把 key 设为 `X2_API_KEY`（Claude Code 或 Codex 启动时能读到的环境变量，见[接入步骤](clients/AGENT_SETUP.md#0-准备)），然后让 agent 自己完成接入：
+把下面的委托句发给选定的宿主，替换服务基址、宿主及 hook 范围。服务部署在固定修订时，使用该修订的手册，Linux 部署的版本见 `/opt/x2/REVISION`。
 
 ```text
-克隆 https://github.com/WangHL0927/x2 ，按其中 clients/AGENT_SETUP.md 为我接入 X2，服务地址是 <服务地址>。
+按 https://github.com/WangHL0927/x2 的 clients/AGENT_SETUP.md 接入 X2。
+服务基址 https://x2.example.com，宿主 Codex，hook 范围全局。
 ```
 
 ### 验证
 
-新开会话，说一句带信号词的约定，如“记住：这个项目的测试只连本机数据库”，再随便发一条消息（检查在下一条消息时进行）。在 console 的「记忆 › 草稿」选「全部」能看到这条草稿和审核结果。
+首次验收以新会话能用 `query` 找到并用 `read` 读回已发布的记忆为准。[连接、草稿和读回的验证步骤](clients/AGENT_SETUP.md#3-验证)
 
 ## 文档
 
