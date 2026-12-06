@@ -24,7 +24,7 @@ import { useSpaces } from '@/api/catalog'
 import type { BoardCard, EndedBoardCard } from '@/api/types'
 import ConsolePage from '@/components/ConsolePage'
 import QueryError from '@/components/QueryError'
-import { formatRequestError } from '@/labels'
+import { formatRequestError, formatSpace } from '@/labels'
 import { formatDateTime } from '@/utils/datetime'
 import CardForm from './CardForm'
 
@@ -127,11 +127,14 @@ export default function Board() {
           />
           <Select
             aria-label={t({ id: 'board.space' })}
-            className="app-filter-select"
+            className="app-filter-select app-select-wide"
             allowClear
             placeholder={t({ id: 'board.allSpaces' })}
             value={space}
-            options={spaces.data?.map(({ space }) => ({ value: space, label: space }))}
+            options={spaces.data?.map(({ space }) => ({
+              value: space,
+              label: formatSpace(space, t)
+            }))}
             onChange={(value) => update('space', value)}
           />
         </Flex>
@@ -183,7 +186,7 @@ export default function Board() {
                   }
                 >
                   <Flex vertical gap="small">
-                    <Typography.Text type="secondary">{card.space}</Typography.Text>
+                    <Typography.Text type="secondary">{formatSpace(card.space, t)}</Typography.Text>
                     {card.type === 'number' && card.data && (
                       <Statistic value={card.data.value} suffix={card.data.unit} />
                     )}
@@ -226,7 +229,11 @@ export default function Board() {
               onChange: (next) => update('page', next === 1 ? undefined : String(next))
             }}
             columns={[
-              { dataIndex: 'space', title: t({ id: 'board.space' }) },
+              {
+                dataIndex: 'space',
+                title: t({ id: 'board.space' }),
+                render: (_, row) => formatSpace(row.space, t)
+              },
               { dataIndex: 'key', title: t({ id: 'board.key' }) },
               { dataIndex: 'name', title: t({ id: 'board.name' }) },
               { dataIndex: 'text', title: t({ id: 'board.text' }) },
