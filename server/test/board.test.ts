@@ -15,7 +15,7 @@ test('board delta 2a starts with all and only the visible active cards', async t
   await f.db.query("update board_card set expires_at = now() where key = 'expired'");
   await f.result('board/delete', { key: 'deleted' });
   await f.result('board/set', { ...card('private'), space: 'team:retrieval-hidden' }, f.readerKey);
-  const result = await f.result('board/delta', session);
+  const result = await f.result('board/delta', { ...session, host: 'cursor' });
   assert.equal(result.full, true);
   assert.deepEqual(keys(result.cards), ['open-one', 'open-two']);
   assert.deepEqual(result.removed, []);

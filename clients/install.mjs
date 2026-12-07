@@ -46,7 +46,7 @@ function route(before, uninstall) {
   return uninstall ? before : (text ? text + '\n\n' : '') + routing + '\n';
 }
 
-function updateHooks(before, handlers, ownsHook, uninstall) {
+function updateHooks(before, handlers, ownsHook, uninstall, isCursor) {
   if (!before && uninstall) return before;
   let config;
   try {
@@ -60,8 +60,22 @@ function updateHooks(before, handlers, ownsHook, uninstall) {
   }
   const hooks = config.hooks ?? {};
   let changed = false;
+  if (isCursor && !uninstall && !Object.hasOwn(config, 'version')) {
+    config.version = 1;
+    changed = true;
+  }
   for (const [event, entries] of Object.entries(handlers)) {
     const original = hooks[event] ?? [];
+    if (isCursor) {
+      if (!Array.isArray(original)) throw new Error('Unexpected Cursor hook structure');
+      const remaining = original.filter(entry => !ownsHook(entry));
+      if (!uninstall) remaining.push(...entries);
+      if (JSON.stringify(remaining) === JSON.stringify(original)) continue;
+      changed = true;
+      if (remaining.length) hooks[event] = remaining;
+      else delete hooks[event];
+      continue;
+    }
     if (!Array.isArray(original) || original.some(group => !isObject(group) || !Array.isArray(group.hooks))) {
       throw new Error('Unexpected hook group structure');
     }
@@ -77,6 +91,7 @@ function updateHooks(before, handlers, ownsHook, uninstall) {
     else delete hooks[event];
   }
   if (!changed) return before;
+  if (isCursor) return JSON.stringify({ ...config, hooks }, null, 2) + '\n';
   if (Object.keys(hooks).length) config.hooks = hooks;
   else delete config.hooks;
   return Object.keys(config).length ? JSON.stringify(config, null, 2) + '\n' : null;
@@ -121,7 +136,11 @@ async function run() {
     uninstall: { type: 'boolean' }
   } });
   if (values.global && values.project !== undefined) throw new Error('Choose --project or --global');
-  if (!['claude', 'codex', 'all'].includes(values.host)) throw new Error('--host must be claude, codex, or all');
+  if (!['claude', 'codex', 'cursor', 'all'].includes(values.host)) throw new Error('--host must be claude, codex, cursor, or all');
+  if (values.host === 'cursor') {
+    if (!values.global) throw new Error('--host cursor requires --global');
+    if (values.url !== undefined) throw new Error('--host cursor does not accept --url');
+  }
   if (!/^[a-zA-Z0-9_:-]+$/.test(values['mcp-server'])) throw new Error('Invalid MCP server name');
 
   if (values.url !== undefined) {
@@ -136,12 +155,14 @@ async function run() {
   const home = homedir();
   const claude = project ? join(project, '.claude') : resolve(process.env.CLAUDE_CONFIG_DIR || join(home, '.claude'));
   const codex = project ? join(project, '.codex') : resolve(process.env.CODEX_HOME || join(home, '.codex'));
+  const cursor = join(home, '.cursor');
   const hosts = [
     { name: 'claude', route: join(project ?? claude, 'CLAUDE.md'), settings: join(claude, 'settings.json'),
       intakeDir: join(claude, intakeDirName) },
     { name: 'codex', route: join(project ?? codex, 'AGENTS.md'), settings: join(codex, 'hooks.json'),
-      intakeDir: join(codex, intakeDirName) }
-  ].filter(({ name }) => values.host === 'all' || name === values.host);
+      intakeDir: join(codex, intakeDirName) },
+    { name: 'cursor', settings: join(cursor, 'hooks.json'), intakeDir: join(cursor, intakeDirName) }
+  ].filter(({ name }) => name === values.host || (values.host === 'all' && name !== 'cursor'));
 
   let trigger = null;
   if (!values.uninstall) {
@@ -163,9 +184,8 @@ async function run() {
   }
   for (const host of hosts) {
     const isClaude = host.name === 'claude';
+    const isCursor = host.name === 'cursor';
     const triggerPath = join(host.intakeDir, 'trigger.mjs');
-    const ownsHook = entry => isClaude ? entry?.args?.[0] === triggerPath
-      : typeof entry?.command === 'string' && entry.command.includes(` ${shellQuote(triggerPath)} `);
     const commandHook = () => {
       const args = [triggerPath, host.name];
       const url = values.global ? values.url : undefined;
@@ -174,9 +194,23 @@ async function run() {
       const command = isClaude
         ? { command: process.execPath, args }
         : { command: [process.execPath, ...args].map(shellQuote).join(' ') };
+      if (isCursor) return { ...command, timeout: 2 };
       return { type: 'command', timeout: 2, ...command };
     };
-    const handlers = {
+    const cursorHook = isCursor ? commandHook() : undefined;
+    const ownsHook = entry => {
+      // Match the generated arguments after any Node path, so a Node upgrade does not orphan entries.
+      if (isCursor) {
+        const tail = cursorHook.command.slice(shellQuote(process.execPath).length);
+        return typeof entry?.command === 'string' && /^'[^']+'$/u.test(entry.command.slice(0, -tail.length))
+          && entry.command.endsWith(tail);
+      }
+      if (isClaude) return entry?.args?.[0] === triggerPath;
+      return typeof entry?.command === 'string' && entry.command.includes(` ${shellQuote(triggerPath)} `);
+    };
+    const handlers = isCursor ? {
+      beforeSubmitPrompt: [cursorHook], stop: [cursorHook], preCompact: [cursorHook]
+    } : {
       Stop: [commandHook()],
       UserPromptSubmit: [commandHook()],
       ...(isClaude && {
@@ -184,8 +218,8 @@ async function run() {
         PostToolUse: { matcher: `mcp__${values['mcp-server']}__submit`, hooks: [commandHook()] }
       })
     };
-    if (!values['no-route']) await plan(host.route, before => route(before, values.uninstall));
-    await plan(host.settings, before => updateHooks(before, handlers, ownsHook, values.uninstall));
+    if (host.route && !values['no-route']) await plan(host.route, before => route(before, values.uninstall));
+    await plan(host.settings, before => updateHooks(before, handlers, ownsHook, values.uninstall, isCursor));
     await plan(triggerPath, before => managed(before, trigger, helperMarker, values.uninstall));
   }
 

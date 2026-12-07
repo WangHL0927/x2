@@ -527,3 +527,65 @@ test('board hook injects separately from intake, acknowledges delivery, requests
   assert.match(context(offline), /入库/);
   assert.doesNotMatch(context(offline), /\[x2 公告牌/);
 });
+
+test('Cursor hook pulls and acknowledges board changes and schedules intake without usable credentials', async t => {
+  const { dir, env } = await fixture(t);
+  const requests = [];
+  const card = {
+    space: 'user:demo', key: 'release', text: '发布窗口已确认',
+    updated_by: { type: 'agent', name: 'demo' },
+    updated_at: '2026-12-07T02:20:00Z', expires_at: '2026-12-30T16:00:00Z'
+  };
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const input = JSON.parse(body);
+    requests.push({ path: req.url, authorization: req.headers.authorization, ...input });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ code: 0, result: { version: 6 + requests.length,
+      full: requests.length === 1 || input.full === true, cards: [card], removed: [] } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const cursor = join(dir, '.cursor');
+  await mkdir(cursor);
+  const name = 'local-x2';
+  const url = 'http://127.0.0.1:' + server.address().port + '/mcp/';
+  const configure = token => writeFile(join(cursor, 'mcp.json'), JSON.stringify({
+    mcpServers: { [name]: { url, headers: { aUtHoRiZaTiOn: `Bearer ${token}` } } }
+  }));
+  await configure('fixture-mcp-key');
+  const id = 'cursor-board-session';
+  const invoke = (hook_event_name, fields = {}) => new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [script, 'cursor', name], {
+      env: { ...env, HOME: dir, X2_API_KEY: 'fixture-env-key' }
+    }, (error, stdout) => {
+      if (error) return reject(error);
+      resolve(stdout.trim());
+    });
+    child.stdin.end(JSON.stringify({ conversation_id: id, hook_event_name, ...fields }));
+  });
+  const submitPrompt = async prompt => JSON.parse(await invoke('beforeSubmitPrompt', { prompt }));
+  const first = await submitPrompt('检查公告');
+  assert.equal(first.continue, true);
+  assert.match(first.additional_context, /发布窗口已确认/);
+  assert.deepEqual(requests[0], { path: '/v1/board/delta', authorization: 'Bearer fixture-mcp-key',
+    host: 'cursor', session_id: id });
+
+  await submitPrompt('记住这个决定');
+  assert.equal(requests[1]?.ack, 7);
+  await invoke('stop');
+  assert.match((await submitPrompt('继续')).additional_context, /x2 记忆检查/);
+
+  assert.equal(await invoke('preCompact'), '');
+  await submitPrompt('记住这个更正');
+  assert.equal(requests.at(-1)?.full, true);
+
+  const before = requests.length;
+  await configure('${env:X2_API_KEY}');
+  await invoke('stop');
+  const intake = await submitPrompt('继续检查');
+  assert.match(intake.additional_context, /x2 记忆检查/);
+  assert.doesNotMatch(intake.additional_context, /\[x2 公告牌/);
+  assert.equal(requests.length, before);
+});

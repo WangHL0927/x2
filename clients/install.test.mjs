@@ -142,6 +142,52 @@ test('global installation uses the host-specific paths', async t => {
   await assert.rejects(readFile(join(root, 'claude', 'settings.json')), { code: 'ENOENT' });
 });
 
+test('Cursor installs and runs flat hook commands and uninstalls only matching entries', async t => {
+  const root = await temp(t);
+  const env = { ...process.env, HOME: root, PATH: root, X2_INTAKE_TRIGGER: '',
+    CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex') };
+  const cursor = join(root, '.cursor');
+  for (const host of [[], ['--host', 'all']]) {
+    install(['--global', ...host], env);
+    await assert.rejects(readdir(cursor), { code: 'ENOENT' });
+  }
+
+  const args = ['--global', '--host', 'cursor', '--mcp-server', 'local-x2'];
+  const settings = join(cursor, 'hooks.json');
+  const trigger = join(cursor, 'x2-intake', 'trigger.mjs');
+  const other = { command: `node '${trigger.replaceAll("'", "'\"'\"'")}' 'cursor' 'other-x2'`, timeout: 5 };
+  const original = { version: 2, custom: { keep: true }, hooks: { beforeSubmitPrompt: [other] } };
+  await mkdir(cursor);
+  await writeFile(settings, JSON.stringify(original));
+  await writeFile(join(root, 'orca'), '#!/bin/sh\nprintf \'%s\\n\' \'{"result":{"automations":[]}}\'\n', { mode: 0o700 });
+
+  install(args, env);
+  const installed = await readFile(settings);
+  const config = JSON.parse(installed);
+  const own = config.hooks.beforeSubmitPrompt[1];
+  assert.ok(own.command.endsWith("'cursor' 'local-x2'"));
+  assert.deepEqual(config, { ...original, hooks: {
+    beforeSubmitPrompt: [other, { command: own.command, timeout: 2 }],
+    stop: [{ command: own.command, timeout: 2 }], preCompact: [{ command: own.command, timeout: 2 }]
+  } });
+  install(args, env);
+  assert.deepEqual(await readFile(settings), installed);
+
+  const result = spawnSync(own.command, [], { shell: true, encoding: 'utf8', env,
+    input: JSON.stringify({ conversation_id: 'cursor-install', hook_event_name: 'beforeSubmitPrompt', prompt: '检查配置' }) });
+  assert.equal(result.status, 0, result.stderr);
+  const state = JSON.parse(await readFile(join(cursor, 'x2-intake', 'state', 'cursor-install.json'), 'utf8'));
+  assert.equal(state.turnsSinceCheck, 1);
+
+  install([...args, '--uninstall'], env);
+  assert.deepEqual(JSON.parse(await readFile(settings, 'utf8')), original);
+  await assert.rejects(readFile(trigger), { code: 'ENOENT' });
+  for (const options of [['--project', root], ['--global', '--url', 'https://x2.example.com']]) {
+    const rejected = node(join(here, 'install.mjs'), ['--host', 'cursor', ...options], { env });
+    assert.equal(rejected.status, 1);
+  }
+});
+
 test('--no-route leaves the instruction files untouched', async t => {
   const project = await temp(t);
   const agents = join(project, 'AGENTS.md');
