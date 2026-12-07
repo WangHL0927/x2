@@ -4,15 +4,19 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+从 0.2.0 升级：先按[部署说明](deploy/README.md#升级)或 [Docker 升级](deploy/docker/README.md#5-升级)升级服务，会执行新迁移 `0003_board_cursor_host.sql`；再按[客户端升级](clients/README.md#升级)在各台机器重跑安装器。
+
 ### 新增
 
-- [Docker Compose 部署方式](deploy/docker/README.md)，支持本机试用和单机部署。
-- 安装器支持 `--global --host cursor`，为 Cursor 桌面端 Agents Window 安装公告注入和记忆检查 hook。[客户端接入](clients/README.md)
-- `POST /v1/board/delta` 接受 `host: cursor`，数据库由 `0003_board_cursor_host.sql` 更新宿主约束。[公告牌 API](docs/03-api.md#公告牌)
+- [Docker Compose 部署方式](deploy/docker/README.md)，支持本机试用和单机部署。（#13）
+- 接入 Cursor（Grok Build）桌面端：安装器支持 `--global --host cursor`，在 Agents Window 逐轮注入公告，并按轮数和关键词安排入库检查；公告地址和凭据取自 `~/.cursor/mcp.json` 的同一 MCP 条目。`POST /v1/board/delta` 接受 `host: cursor`。Grok Bot、grok.com 与 Cursor 云端 agent 可通过账号级自定义连接器接入 MCP。[客户端接入](clients/README.md) · [公告牌 API](docs/03-api.md#公告牌)（#14）
+- 客户端升级步骤。[客户端升级](clients/README.md#升级)（#16）
 
 ### 修复
 
-- 公告牌全部失效后，hook 注入“当前没有公告”并确认版本，不再让会话保留已失效的公告。[公告牌注入](clients/README.md#公告牌注入)
+- 公告牌全部失效后，hook 注入“当前没有公告”并确认版本，不再让会话保留已失效的公告。[公告牌注入](clients/README.md#公告牌注入)（#15）
 
 ## [0.2.0] - 2026-12-07
 
