@@ -10,6 +10,10 @@
 - 安装器支持 `--global --host cursor`，为 Cursor 桌面端 Agents Window 安装公告注入和记忆检查 hook。[客户端接入](clients/README.md)
 - `POST /v1/board/delta` 接受 `host: cursor`，数据库由 `0003_board_cursor_host.sql` 更新宿主约束。[公告牌 API](docs/03-api.md#公告牌)
 
+### 修复
+
+- 公告牌全部失效后，hook 注入“当前没有公告”并确认版本，不再让会话保留已失效的公告。[公告牌注入](clients/README.md#公告牌注入)
+
 ## [0.2.0] - 2026-12-07
 
 从 0.1.0 升级：按[部署说明](deploy/README.md#升级)升级服务，会执行新迁移 `0002_board.sql`；各客户端机器清理旧 skill 后重新运行安装器（需要公告注入时加 `--url`）。
