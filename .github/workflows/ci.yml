@@ -22,10 +22,11 @@ jobs:
             -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=x2 \
             timescale/timescaledb:2.24.0-pg18 -c timescaledb.license=apache
           for i in $(seq 1 30); do
-            docker exec x2-tsdb-test pg_isready -h 127.0.0.1 -U postgres -d x2 && exit 0
+            docker exec x2-tsdb-test pg_isready -h 127.0.0.1 -U postgres -d x2 && break
             sleep 2
           done
-          exit 1
+          docker exec x2-tsdb-test psql -U postgres -d x2 -v ON_ERROR_STOP=1 \
+            -c 'create extension if not exists timescaledb' -c 'create extension if not exists vector'
       - run: npm ci
         working-directory: server
       - run: npm run lint
