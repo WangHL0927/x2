@@ -17,7 +17,7 @@ import type { StatusInput } from './inputs.ts';
 import { usageSection, workerSeries } from './job-series.ts';
 import { addDays, bucketWidth, dayString, observed, periods, statusRange } from './status-range.ts';
 import type { Period, Range } from './status-range.ts';
-import { draftOpen, indexFailed, needsReview, qualityTypes, readyTasks, taskOpen } from '../shared/index.ts';
+import { draftOpen, feedbackAttribution, indexFailed, mcpSearchQuery, needsReview, qualityTypes, readyTasks, taskOpen } from '../shared/index.ts';
 
 const utcDay = (date: Date) => new Date(dayString(date) + 'T00:00:00Z');
 const zeroHitLimit = 100;
@@ -252,9 +252,6 @@ type RetrievalPeriod = {
   latency_p50_ms: number | null; latency_p95_ms: number | null;
 };
 
-// Preserve the raw log query while excluding the whitespace-only queries treated as browsing by textKey.
-const browseWhitespace = String.raw`U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'`;
-const queryFilter = `r.channel = 'mcp' and r.tool = 'query' and btrim(r.query, ${browseWhitespace}) <> ''`;
 function retrievalPeriods(db: Database, rights: Access, { from, to, bucket }: Range) {
   return Promise.all([
     db.query<RetrievalPeriod>(`
@@ -266,7 +263,7 @@ function retrievalPeriods(db: Database, rights: Access, { from, to, bucket }: Ra
         round((percentile_cont(0.95) within group (order by (r.fields->>'duration_ms')::float8))::numeric, 2)::float8
           as latency_p95_ms
       from log_access r
-      where ${queryFilter} and r.tenant_id = $1
+      where ${mcpSearchQuery} and r.tenant_id = $1
         and r.time >= $2 and r.time < $3 group by 1`, [rights.tenant_id, from, to, bucket]),
     db.query<{ t: Date; helpful: number; irrelevant: number }>(`
       select date_trunc($4, f.created_at, 'UTC') as t,
@@ -275,11 +272,8 @@ function retrievalPeriods(db: Database, rights: Access, { from, to, bucket }: Ra
       from feedback f join page p on p.id = f.page_id
       where p.space_id = any($1::uuid[]) and f.created_at >= $2 and f.created_at < $3
         and f.type in ('helpful', 'irrelevant') and f.request_id is not null and exists (
-          select 1 from log_access r where r.tenant_id = $5 and r.request_id = f.request_id and ${queryFilter}
+          select 1 from log_access r where r.tenant_id = $5 and ${feedbackAttribution} and ${mcpSearchQuery}
             and r.time >= $2::timestamptz - interval '168 hours' and r.time < $3
-            and r.time between f.created_at - interval '168 hours' and f.created_at
-            and r.principal_type = f.principal_type and r.principal_id = f.principal_id
-            and r.key_id is not distinct from f.key_id
         )
       group by 1`, [rights.read_space_ids, from, to, bucket, rights.tenant_id])
   ]);
@@ -295,7 +289,7 @@ async function retrievalSection(db: Database, rights: Access, actor: Actor, scop
         sum(count(*)) over ()::int as total
       from log_access r ${accessLogOwnerJoins}
       left join api_key k on k.id = r.key_id and k.tenant_id = r.tenant_id
-      where ${queryFilter} and r.tenant_id = $1 and ${accessLogOwner}
+      where ${mcpSearchQuery} and r.tenant_id = $1 and ${accessLogOwner}
         and r.hit_count = 0 and r.time >= $3 and r.time < $4
       group by btrim(r.query)
       order by count desc, last_at desc limit $5`, [rights.tenant_id, actor.id, covered.from, covered.to, zeroHitLimit])

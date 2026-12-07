@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { visibleReviewContext } from '../shared/index.ts';
+import { feedbackAttribution, qualityTypes, queryWhitespace, searchQuery, tagLimit, visibleReviewContext } from '../shared/index.ts';
 import { access } from '../access/index.ts';
 import { scanConsolidation } from './consolidate-scan.ts';
 import { lockReviewWrites } from '../shared/index.ts';
@@ -61,9 +61,21 @@ async function chooseTarget(client: PoolClient, task: Task) {
   const totals = new Map<string, number>();
   for (const row of recalls) totals.set(row.labels.page_id, (totals.get(row.labels.page_id) ?? 0) + row.value);
   const { rows: [target] } = await client.query<{ id: string }>(`
-    select id from page where id = any($1::uuid[])
-    order by coalesce(($2::jsonb->>id::text)::float8, 0) desc, char_length(body) desc, created_at, id limit 1`,
-  [task.page_ids, Object.fromEntries(totals)]);
+    with helpful as (
+      select f.page_id, count(distinct f.session_key) as sessions
+      from feedback f where f.page_id = any($1::uuid[]) and f.type = 'helpful'
+        and f.created_at >= $3 and f.created_at <= now()
+        and exists (
+          select from log_access r where r.tenant_id = $4 and ${feedbackAttribution} and ${searchQuery}
+            and r.time >= $3::timestamptz - interval '168 hours'
+            and r.fields->'returned' @> jsonb_build_array(jsonb_build_object('id', f.page_id, 'rev', f.rev))
+        )
+      group by f.page_id
+    )
+    select p.id from page p left join helpful h on h.page_id = p.id where p.id = any($1::uuid[])
+    order by coalesce(h.sessions, 0) desc, coalesce(($2::jsonb->>p.id::text)::float8, 0) desc,
+      char_length(p.body) desc, p.created_at, p.id limit 1`,
+  [task.page_ids, Object.fromEntries(totals), from, task.tenant_id]);
   return target.id;
 }
 
@@ -86,9 +98,6 @@ async function prepareTask(db: Database, task: Task, budget?: RunBudget) {
     const pages = await readTaskPages(client, task);
     const readable = matches(task, pages, task.kind === 'refresh_tags' ? undefined : task.page_revs);
     const target = readable && task.kind === 'consolidate' ? await chooseTarget(client, task) : pages[0]?.id;
-    const { rows: feedback } = await client.query<Feedback>(`
-      select id, note from feedback where id = any($1::uuid[]) and page_id = $2 and channel = 'console'
-      order by created_at, id`, [task.input.feedback_ids ?? [], target]);
     const rights = await access(client, taskPrincipal(task));
     budget?.checkActive();
     if (!rights.write_space_ids.includes(task.space_id)) {
@@ -97,6 +106,16 @@ async function prepareTask(db: Database, task: Task, budget?: RunBudget) {
     }
     if (!readable || !target) {
       await finishTaskRow(client, task, 'done', noChange('stale'));
+      return;
+    }
+    const feedback = task.kind === 'correct' && task.input.feedback_ids?.length
+      ? (await client.query<Feedback>(`
+        select id, note from feedback where id = any($1::uuid[]) and page_id = $2 and rev = $3
+          and type in ${qualityTypes} and btrim(note, ${queryWhitespace}) <> ''
+        order by created_at, id`, [task.input.feedback_ids, target, task.page_revs[0]])).rows
+      : [];
+    if (task.kind === 'correct' && !task.input.instruction && !feedback.length) {
+      await finishTaskRow(client, task, 'done', noChange('no_feedback'));
       return;
     }
     const previous_rejection = task.kind === 'consolidate' ? await previousRejection(client, task, rights.read_space_ids) : undefined;
@@ -223,9 +242,16 @@ async function runClaim(db: Database, task: Task, env: NodeJS.ProcessEnv, signal
       }).finally(() => { renewal = undefined; });
     }, renewMs).unref();
     let output: ModelOutput;
-    const [{ id, kind: pageKind, title, body, tags, tags_locked, updated_at }] = snapshot.pages;
+    const [{ id, kind: pageKind, title, body, rev, tags, tags_locked }] = snapshot.pages;
     if ('tag' in model) {
-      output = await model.tag({ id, kind: pageKind, title, body, tags, tags_locked, tag_vocabulary }, modelSignal, trackUsage);
+      const evidence = task.page_revs[0] === rev ? task.input.evidence : undefined;
+      const remove = tags_locked ? [] : evidence?.remove.filter(term => tags.includes(term));
+      const lowerTags = tags.map(tag => tag.toLowerCase());
+      const add = tags_locked && tags.length >= tagLimit ? []
+        : evidence?.add.filter(term => !lowerTags.includes(term.toLowerCase()));
+      const context = { id, kind: pageKind, title, body, tags, tags_locked, tag_vocabulary,
+        ...(evidence && (remove?.length || add?.length) && { evidence: { remove, add } }) };
+      output = await model.tag(context, modelSignal, trackUsage);
     } else {
       if (kind === 'refresh_tags' || !budget) throw new Error('Curator profile missing');
       const pages = snapshot.pages.map(({ id, title, rev, chars, headings, tags, updated_at }) =>

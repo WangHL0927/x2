@@ -8,6 +8,7 @@ import type { Context } from '../access/index.ts';
 import { submit } from '../intake/index.ts';
 import { enqueueTask, logTaskError, maxConsolidatePages } from '../tasks/index.ts';
 import { bodyTask, draftOpen, openDraftPages, taskOpen } from '../shared/index.ts';
+import { enqueueTagEvidence } from './tag-evidence.ts';
 
 type Group = { page_ids: string[] };
 type Candidate = { id: string; kind: Kind };
@@ -184,6 +185,7 @@ export async function scanConsolidation(db: Database, env: NodeJS.ProcessEnv, no
             source_type: 'agent_inference', evidence: [{ locator: 'scan:stale-pinned' }]
           });
         }
+        if (!signal.aborted) await enqueueTagEvidence(db, client, id, principalId, rights.write_space_ids);
         await client.query(`
           insert into consolidate_scan (tenant_id, last_scan_day) values ($1, $2)
           on conflict (tenant_id) do update set last_scan_day = excluded.last_scan_day, last_error = null`, [id, day]);
