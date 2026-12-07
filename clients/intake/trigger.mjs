@@ -582,8 +582,23 @@ function boardContext({ full, cards, removed }) {
   return [...lines, boardEnd].join('\n');
 }
 
-async function pullBoard(base, host, sessionId, state) {
-  const key = process.env.X2_API_KEY;
+async function cursorBoardConfig(home, server) {
+  try {
+    const config = JSON.parse(await readFile(join(home, 'mcp.json'), 'utf8'));
+    const entry = config?.mcpServers?.[server];
+    if (typeof entry?.url !== 'string' || entry.url.includes('${')) return;
+    const url = URL.parse(entry.url);
+    if (!url || url.search || url.hash || !/\/mcp\/?$/u.test(url.pathname)) return;
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) return;
+    url.pathname = url.pathname.replace(/\/mcp\/?$/u, '');
+    const authorization = Object.entries(entry.headers ?? {}).find(([name]) => name.toLowerCase() === 'authorization')?.[1];
+    const token = typeof authorization === 'string' ? /^Bearer (\S+)$/u.exec(authorization)?.[1] : undefined;
+    return { url, key: token?.includes('${') ? undefined : token };
+  } catch { /* Missing or invalid MCP settings do not block intake. */ }
+}
+
+async function pullBoard(base, key, host, sessionId, state) {
   const remaining = Math.floor(HOOK_DEADLINE - performance.now());
   if (!base || !key || remaining < 300) return;
   try {
@@ -611,33 +626,36 @@ async function pullBoard(base, host, sessionId, state) {
 
 async function run() {
   const host = process.argv[2];
-  if (!['claude', 'codex'].includes(host)) return;
+  if (!['claude', 'codex', 'cursor'].includes(host)) return;
+  const isCursor = host === 'cursor';
   const server = process.argv[3] ?? 'x2';
-  const boardUrl = process.argv[4];
   const event = JSON.parse(readFileSync(0, 'utf8'));
-  if (!hostId(event?.session_id)) return;
+  const sessionId = isCursor ? event?.conversation_id : event?.session_id;
+  if (!hostId(sessionId)) return;
   const name = event.hook_event_name;
-  const isPrompt = name === 'UserPromptSubmit';
-  const isStop = name === 'Stop';
-  const isCompact = host === 'claude' && name === 'PreCompact';
+  const isPrompt = name === (isCursor ? 'beforeSubmitPrompt' : 'UserPromptSubmit');
+  const isStop = name === (isCursor ? 'stop' : 'Stop');
+  const isCompact = isCursor ? name === 'preCompact' : host === 'claude' && name === 'PreCompact';
   // The installer registers PostToolUse only for the configured MCP server's submit tool.
   const isSubmit = host === 'claude' && name === 'PostToolUse'
     && x2Operation(event.tool_name, server) === 'submit' && hasSubmitReceipt(event.tool_response);
-  const active = event.stop_hook_active === true || event.stop_hook_active === 'true';
+  const active = !isCursor && (event.stop_hook_active === true || event.stop_hook_active === 'true');
   if ((!isPrompt && !isStop && !isCompact && !isSubmit) || active) return;
   const prompt = isPrompt ? normalize(event.prompt) : '';
   if (isPrompt && injected(prompt, event)) return;
 
-  const home = host === 'claude' ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+  const home = isCursor ? join(homedir(), '.cursor')
+    : host === 'claude' ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
     : process.env.CODEX_HOME || join(homedir(), '.codex');
+  const transcriptPath = isCursor ? undefined : event.transcript_path;
   const dir = join(home, 'x2-intake', 'state');
-  const filename = `${event.session_id}.json`;
+  const filename = `${sessionId}.json`;
   const path = join(dir, filename);
   const disabled = process.env.X2_INTAKE_TRIGGER === 'off';
   let state = await loadState(path);
   const isNew = !state;
   if (isNew) {
-    const first = disabled ? null : await firstTranscriptPrompt(event.transcript_path, host);
+    const first = disabled ? null : await firstTranscriptPrompt(transcriptPath, host);
     const firstId = first?.metadata.promptId;
     const isCurrentPrompt = !first || (firstId && firstId === event.prompt_id);
     const text = isCurrentPrompt && prompt ? prompt : first?.text;
@@ -649,7 +667,7 @@ async function run() {
     reason ??= await automationReason(text);
     state = { classification: reason ? 'skip' : 'interactive', reason: reason ?? 'interactive',
       turnsSinceCheck: 0, signal: false, lastCheckAt: null };
-    if (!reason && !first && host === 'claude' && event.transcript_path) state.awaitingTranscript = true;
+    if (!reason && !first && host === 'claude' && transcriptPath) state.awaitingTranscript = true;
     await mkdir(dir, { recursive: true, mode: 0o700 });
   } else if (disabled || state.classification === 'skip') {
     return;
@@ -658,7 +676,7 @@ async function run() {
   let changed = isNew;
   if (!isNew && state.awaitingTranscript) {
     // Claude's first prompt can reach the hook before its transcript metadata is written.
-    const first = await firstTranscriptPrompt(event.transcript_path, host);
+    const first = await firstTranscriptPrompt(transcriptPath, host);
     if (first) {
       delete state.awaitingTranscript;
       const reason = hostReason(first.metadata);
@@ -670,6 +688,8 @@ async function run() {
   let output;
   let boardVersion;
   if (state.classification === 'interactive') {
+    const cursorBoard = isCursor && (isPrompt || isCompact) ? await cursorBoardConfig(home, server) : undefined;
+    const boardUrl = isCursor ? cursorBoard?.url : process.argv[4];
     if (isSubmit) {
       // The transcript may not show this call yet when Stop runs, so note it here.
       state.submittedThisTurn = true;
@@ -678,16 +698,18 @@ async function run() {
       state.submittedThisTurn = false;
       state.turnsSinceCheck += 1;
       state.signal ||= SIGNAL.test(prompt);
-      const board = state.awaitingTranscript ? undefined : await pullBoard(boardUrl, host, event.session_id, state);
+      const boardKey = isCursor ? cursorBoard?.key : process.env.X2_API_KEY;
+      const board = state.awaitingTranscript ? undefined : await pullBoard(boardUrl, boardKey, host, sessionId, state);
       const additionalContext = [board?.context, state.pendingCheck].filter(Boolean).join('\n\n');
       if (additionalContext) {
-        output = JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } });
+        output = JSON.stringify(isCursor ? { continue: true, additional_context: additionalContext }
+          : { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } });
         delete state.pendingCheck;
         boardVersion = board?.version;
       }
       changed = true;
     } else if (isCompact) {
-      output = COMPACT_INSTRUCTION;
+      if (!isCursor) output = COMPACT_INSTRUCTION;
       if (boardUrl) {
         state.boardNeedsFull = true;
         changed = true;
@@ -696,7 +718,7 @@ async function run() {
       // Context growth is measured from the last check (or the first Stop), so a large fixed
       // system prompt does not count as conversation worth summarising.
       let tokens;
-      const readTokens = async () => tokens ??= await latestContextTokens(event.transcript_path, host);
+      const readTokens = async () => tokens ??= await latestContextTokens(transcriptPath, host);
       const check = () => {
         state.turnsSinceCheck = 0;
         state.signal = false;
@@ -712,18 +734,18 @@ async function run() {
           changed = true;
         }
       }
-      if (state.submittedThisTurn || await submittedThisTurn(event.transcript_path, server)) {
+      if (state.submittedThisTurn || await submittedThisTurn(transcriptPath, server)) {
         // The agent already summarised this turn on its own; count it as a check.
         state.submittedThisTurn = false;
         await readTokens();
-        const pages = await feedbackPages(event.transcript_path, state, server);
+        const pages = await feedbackPages(transcriptPath, state, server);
         if (pages.length) state.feedbackPending = pages;
         check();
       } else if (state.signal || state.turnsSinceCheck >= threshold('X2_INTAKE_EVERY_TURNS', DEFAULT_TURNS)
         || (state.turnsSinceCheck >= MIN_CONTEXT_TURNS && tokens > 0
           && tokens - state.contextAtCheck >= threshold('X2_INTAKE_CONTEXT_TOKENS', DEFAULT_CONTEXT_TOKENS))) {
         await readTokens();
-        state.pendingCheck = feedbackPrompt(await feedbackPages(event.transcript_path, state, server), event.session_id);
+        state.pendingCheck = feedbackPrompt(await feedbackPages(transcriptPath, state, server), sessionId);
         delete state.feedbackPending;
         check();
       }

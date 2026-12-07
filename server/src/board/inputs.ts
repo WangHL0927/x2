@@ -46,7 +46,7 @@ export const boardInput = z.discriminatedUnion('op', [
   deleteInput.extend({ op: z.literal('delete') })
 ]);
 export const deltaInput = z.object({
-  host: z.enum(['claude', 'codex']),
+  host: z.enum(['claude', 'codex', 'cursor']),
   session_id: sized(256).min(1),
   ack: z.int().nonnegative().optional(),
   full: z.boolean().optional()

@@ -1,12 +1,12 @@
 # 给 agent 的接入步骤
 
-按 [README 的委托句](../README.md#接入-agent)在用户本机配置 Claude Code 或 Codex，完成连接、自动提交和跨会话读回验收。
+按 [README 的委托句](../README.md#接入-agent)配置所选宿主，验证 MCP 连接和跨会话读回。安装了本机 hook 的宿主还需验证自动提交。
 
 ## 0. 准备
 
-- 确认服务基址、宿主、hook 范围（全局或项目绝对路径）。固定部署修订使用同一修订的手册和安装器，服务端版本见 `/opt/x2/REVISION`。
-- 客户端需 macOS 或 Linux、Node 26 和 Git。将仓库克隆到本机，安装器会复制运行脚本。
-- 每个宿主用[单独签发的 Agent key](../README.md#接入-agent)。请用户把它设为该宿主实际启动环境中的 `X2_API_KEY`，终端启动时在启动宿主的 shell 中导出。图形界面启动时需核对该进程的环境。分别重启并验证，勿要求用户在对话中提供或回显 key。
+- 确认服务基址、宿主和适用的 hook 范围。Claude Code 与 Codex 可选全局或项目绝对路径，Cursor 只支持全局，Grok 的账号级连接器只配置 MCP。固定部署修订使用同一修订的手册和安装器，服务端版本见 `/opt/x2/REVISION`。
+- 安装器需 macOS 或 Linux、Node 26 和 Git。将仓库克隆到本机，安装器会复制运行脚本。
+- 每个独立配置的宿主或连接器用[单独签发的 Agent key](../README.md#接入-agent)。Claude Code 和 Codex 使用启动环境中的 `X2_API_KEY`，终端启动时由启动宿主的 shell 导出，图形界面启动时核对进程环境。勿要求用户在对话中提供或回显 key。
 
 ## 1. 配置 MCP
 
@@ -29,18 +29,36 @@ bearer_token_env_var = "X2_API_KEY"
 
 在同一文件的 `[features]` 段设置 `mcp_2026_07_28 = true`，使用服务要求的 MCP 协议。[协议参考](../docs/03-api.md#mcp)
 
+Cursor 在 `~/.cursor/mcp.json` 的 `mcpServers` 中配置。`<密钥>` 由用户在本机填入明文，文件权限设为 `600`。
+
+```json
+{
+  "mcpServers": {
+    "x2": {
+      "url": "https://x2.example.com/mcp",
+      "headers": { "Authorization": "Bearer <密钥>" }
+    }
+  }
+}
+```
+
+可选步骤。若 `cursor-agent -p` 需要无人值守调用 MCP，在 `~/.cursor/cli-config.json` 的 `permissions.allow` 中加入 `Mcp(x2:*)`，自定义服务器名时替换 `x2`。该模式不触发逐轮 hook 注入。
+
+Grok Bot 使用「添加自定义连接器」，填入 `https://x2.example.com/mcp`，由用户在界面填写 Bearer key。Grok Bot、grok.com 和 Cursor 云端 agent 共用这个账号级连接器，X2 无法区分三个入口。
+
 ## 2. 安装 hook
 
-从克隆的仓库根目录预演。按用户选择使用对应命令，`--host` 显式填 `claude` 或 `codex`，项目安装替换绝对路径。
+从克隆的仓库根目录预演。按用户选择指定 `--host claude`、`--host codex` 或 `--host cursor`。项目安装替换绝对路径。
 
 ```sh
 node clients/install.mjs --global --host claude --dry-run
 node clients/install.mjs --project /path/to/project --host codex --dry-run
+node clients/install.mjs --global --host cursor --dry-run
 ```
 
-用户选择全局公告牌注入时，在预演和安装命令中加 `--url <服务基址>`。服务基址须为 HTTPS 或本机 HTTP（`localhost`、`127.0.0.1`、`[::1]`），使用同一宿主环境的 `X2_API_KEY`。项目 hook 不带 URL。
+Claude Code 和 Codex 全局安装可用 `--url <服务基址>` 开启公告。服务基址须为 HTTPS 或本机 HTTP（`localhost`、`127.0.0.1`、`[::1]`），凭据来自同一宿主环境的 `X2_API_KEY`。Cursor 的 hook 范围为 `--global`，公告地址和凭据来自 `~/.cursor/mcp.json` 的同一 MCP 条目。MCP 服务器名自定义时加 `--mcp-server <名称>`。
 
-核对预演路径和实际写入目标（含目录及文件软链）。指令文件由其他流程维护时，用 `--no-route` 重做预演，另外确认已有指令覆盖入库要求。该选项只跳过指令文件，仍会写 hook 配置和脚本。[安装和卸载](README.md#安装)
+核对预演路径和实际写入目标（含目录及文件软链）。Claude Code 或 Codex 的指令文件由其他流程维护时，用 `--no-route` 重做预演并确认已有指令覆盖入库要求。Cursor 仅安装 hook 配置和脚本，项目入库路由可复用已有 `AGENTS.md`。[安装和卸载](README.md#安装)
 
 确认目标后去掉 `--dry-run` 执行。接入 Codex 时，请用户在 Codex 确认信任新 hook，再开新会话。[Codex hooks](https://learn.chatgpt.com/docs/hooks)
 
@@ -48,12 +66,12 @@ node clients/install.mjs --project /path/to/project --host codex --dry-run
 
 | 步骤 | 可核对的结果 |
 |---|---|
-| 1. 连接 | 在新会话调用空 `query`。返回 `browse: true` 即连通，即便结果为空。工具缺失先查用户级 MCP 配置和重启。`401` 或鉴权失败查该宿主的 `X2_API_KEY`、key 和 Agent 状态。 |
-| 2. 自动提交 | 同一交互会话先给出真实、可复用且无秘密的约定（如「记住：这个项目的测试只连本机测试库」）。在宿主配置目录的 `x2-intake/state/` 核对该会话生成 `pendingCheck`，下一条消息消费该标记，再查同轮 `submit` 回执。 |
+| 1. 连接 | 在新会话调用空 `query`。返回 `browse: true` 即连通，即便结果为空。工具缺失先查 MCP 配置并重启宿主。`401` 或鉴权失败时核对对应的凭据来源、key 和 Agent 状态。 |
+| 2. 自动提交 | 适用于安装了 hook 的宿主。同一交互会话先给出真实、可复用且无秘密的约定（如「记住：这个项目的测试只连本机测试库」）。在宿主配置目录的 `x2-intake/state/` 核对该会话生成 `pendingCheck`，下一条消息消费该标记，再查同轮 `submit` 回执。Cursor 使用 Agents Window，状态文件为 `~/.cursor/x2-intake/state/<conversation_id>.json`。 |
 | 3. 审核 | console「记忆 › 草稿」将「审核状态」设为「全部」，按 Agent 和约定核对草稿及裁决。无草稿时查 hook 范围、信任和提交调用，也可能无合格内容。「审核中」或「待人工」仍待裁决。「已驳回」看原因。「已合并」跟随后续草稿或合并目标。「已通过」打开发布页。 |
-| 4. 读回 | 有实际发布后，新开会话用 `query` 找约定，再用命中 ID 调用 `read` 核对正文。选了第二宿主时，用其独立启动环境和 key 重做连接与读回。在「观测 › 日志 › 查询记录」按读回的 `request_id` 核对两个宿主的 `principal_id` 和 `key_id` 各不相同。 |
+| 4. 读回 | 有实际发布后，新开会话用 `query` 找约定，再用命中 ID 调用 `read` 核对正文。配置了第二个独立身份时，用其 key 重做连接与读回。在「观测 › 日志 › 查询记录」按读回的 `request_id` 核对两个身份的 `principal_id` 和 `key_id` 各不相同。 |
 
-启用公告牌时，选一张该主体可读的有效卡，在交互会话提交提示词后核对 hook 的独立公告段。设置 `X2_INTAKE_TRIGGER=off` 会关闭公告和入库检查等全部 X2 hook 注入。[公告牌注入](README.md#公告牌注入)
+启用公告牌时，选一张该主体可读的有效卡，在交互会话提交提示词后核对 hook 的独立公告段。Cursor 在 Agents Window 新会话的首条消息要求直接读回卡片值，且不调用工具。设置 `X2_INTAKE_TRIGGER=off` 会关闭公告和入库检查等全部 X2 hook 注入。[公告牌注入](README.md#公告牌注入)
 
 手工调用 `submit` 成功返回 `{draft_id}`，表示已登记草稿。若首轮已主动提交，另用一条约定观察 hook 路径。收录以实际裁决和读回为据。
 

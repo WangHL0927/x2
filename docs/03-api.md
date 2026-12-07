@@ -154,7 +154,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 
 `key` 符合 `^[a-z0-9][a-z0-9._-]{0,63}$`，`name` 最多 64 字符，`description` 最多 500 字符。写入将 `text` 中的换行替换为空格，移除控制和零宽字符，结果须为 1–200 字符。`type` 默认 `text`，此时省略 `data`。`number` 要求 `data: {value, unit?}`，`value` 为有限数，`unit` 最多 16 字符。`ttl_hours`（正数）与 `expires_at`（带时区的 ISO 8601 时间）恰选一项。到期时间须在未来 30 天内。每空间限 50 张有效卡，过期卡不占名额。
 
-`host` 为 `claude` 或 `codex`。`session_id` 为 1–256 字符，游标按凭据、宿主和会话隔离。新会话、请求 `full: true` 或可读空间变化时返回完整有效卡片和空的 `removed`。其余请求只返回游标后的每个空间及键的最终状态，以及自上次读取后到期的已确认卡。移除项为 `{space, key, reason}`。客户端成功注入后，把此响应的 `version` 作为下一次的 `ack`。全量重置游标，增量游标只接受不超过快照版本的确认。
+`host` 为 `claude`、`codex` 或 `cursor`。`session_id` 为 1–256 字符，Cursor 客户端使用 `conversation_id`。游标按凭据、宿主和会话隔离。新会话、请求 `full: true` 或可读空间变化时返回完整有效卡片和空的 `removed`。其余请求只返回游标后的每个空间及键的最终状态，以及自上次读取后到期的已确认卡。移除项为 `{space, key, reason}`。客户端成功注入后，把此响应的 `version` 作为下一次的 `ack`。全量重置游标，增量游标只接受不超过快照版本的确认。
 
 写入与删除记入审计流，类型为 `board_set` 和 `board_delete`，`fields.object_type` 为 `board`。历史保留 30 天，游标空闲 7 天后清理。详见[公告牌决策](decisions/11-board.md)。
 

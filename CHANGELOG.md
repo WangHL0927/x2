@@ -7,6 +7,8 @@
 ### 新增
 
 - [Docker Compose 部署方式](deploy/docker/README.md)，支持本机试用和单机部署。
+- 安装器支持 `--global --host cursor`，为 Cursor 桌面端 Agents Window 安装公告注入和记忆检查 hook。[客户端接入](clients/README.md)
+- `POST /v1/board/delta` 接受 `host: cursor`，数据库由 `0003_board_cursor_host.sql` 更新宿主约束。[公告牌 API](docs/03-api.md#公告牌)
 
 ## [0.2.0] - 2026-12-07
 
