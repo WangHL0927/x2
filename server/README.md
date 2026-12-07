@@ -49,6 +49,7 @@ docker run -d --name x2-tsdb-test -p 127.0.0.1:54319:5432 \
   -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=x2 \
   timescale/timescaledb:2.24.0-pg18 -c timescaledb.license=apache
 docker exec x2-tsdb-test psql -U postgres -d x2 -c 'show timescaledb.license'  # 应返回 apache
+docker exec x2-tsdb-test psql -U postgres -d x2 -c 'create extension if not exists timescaledb' -c 'create extension if not exists vector'  # 测试并发建 schema，扩展需先建好
 npm test
 ```
 

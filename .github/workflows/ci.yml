@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+      - name: Start test database
+        run: |
+          docker run -d --name x2-tsdb-test -p 127.0.0.1:54319:5432 \
+            -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=x2 \
+            timescale/timescaledb:2.24.0-pg18 -c timescaledb.license=apache
+          for i in $(seq 1 30); do
+            docker exec x2-tsdb-test pg_isready -h 127.0.0.1 -U postgres -d x2 && break
+            sleep 2
+          done
+          docker exec x2-tsdb-test psql -U postgres -d x2 -v ON_ERROR_STOP=1 \
+            -c 'create extension if not exists timescaledb' -c 'create extension if not exists vector'
+      - run: npm ci
+        working-directory: server
+      - run: npm run lint
+        working-directory: server
+      - run: npm test
+        working-directory: server
+
+  console:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+      - run: npm ci
+        working-directory: console
+      - run: npm run lint
+        working-directory: console
+      - run: npm test
+        working-directory: console
+      - run: npm run build
+        working-directory: console
+
+  clients:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+      - run: node --test
+        working-directory: clients
