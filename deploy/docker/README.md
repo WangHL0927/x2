@@ -64,7 +64,7 @@ cd deploy/docker && (
 
 先读 [CHANGELOG](../../CHANGELOG.md)，用 `git rev-parse HEAD` 记下当前提交。执行 `docker compose stop server web`，再完成[备份](#6-备份)。
 
-备份通过检查后执行 `git pull --ff-only`，再执行 `docker compose up -d --build`。server 启动时执行迁移。按[日志与检查](#4-日志与检查)核对服务，并检查 console 登录和 MCP 连接。
+备份通过检查后执行 `git pull --ff-only`，再执行 `docker compose up -d --build`。server 启动时执行迁移。按[日志与检查](#4-日志与检查)核对服务，并检查 console 登录和 MCP 连接。服务端升级后，按[客户端升级](../../clients/README.md#升级)更新各台机器的 hook。
 
 ## 6. 备份
 

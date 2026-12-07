@@ -69,6 +69,20 @@ Claude Code 和 Codex 全局安装时启用 `--url` 后，会在交互会话提�
 
 请求失败、超时或 hook 剩余时间不足时跳过公告，原有入库检查照常运行。成功输出后在下次请求确认已收到的版本。已注入过公告的会话收到空的完整公告时，注入“当前没有公告”替换此前内容。Claude Code 和 Cursor 压缩上下文后在下次拉取请求完整公告。
 
-## 从旧版升级
+## 升级
 
-手工删除 `~/.claude/skills/x2-intake` 和 `~/.agents/skills/x2-intake`（项目安装对应 `.claude/skills/x2-intake` 和 `.agents/skills/x2-intake`）。
+服务端改动了 hook 用到的接口时，先升级服务端，再升级各台机器的客户端。目标版本的变化见 [CHANGELOG](../CHANGELOG.md)。
+
+在每台机器的仓库根目录执行 `git pull --ff-only`，再按安装时的 `--host`、范围、`--url`、`--mcp-server` 和 `--no-route` 重跑安装器。先加 `--dry-run` 预演；参数相同时，通常只有 `x2-intake/trigger.mjs` 需要更新。
+
+```sh
+node clients/install.mjs --global --host all --url https://x2.example.com --dry-run
+node clients/install.mjs --global --host all --url https://x2.example.com
+node clients/install.mjs --global --host cursor
+```
+
+安装时用的参数可以在宿主配置中查到：Claude Code 在 `settings.json` 中 x2 hook 的 `args`，Codex 和 Cursor 在 `hooks.json` 中 x2 hook 的 `command`。
+
+Cursor 升级后要重新验证注入：在 Agents Window 新会话的首条消息中，要求不调用工具，直接读回一张公告卡的值。读不回时，说明 `beforeSubmitPrompt.additional_context` 已不再生效，入库检查和公告都不会注入。
+
+从 0.1.0 升级时，先手工删除 `~/.claude/skills/x2-intake` 和 `~/.agents/skills/x2-intake`（项目安装对应 `.claude/skills/x2-intake` 和 `.agents/skills/x2-intake`）。
