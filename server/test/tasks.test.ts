@@ -15,6 +15,174 @@ async function configure(f: Awaited<ReturnType<typeof retrievalFixture>>) {
   await f.db.query('update tenant set automation_user_id = $2 where id = $1', [f.user.tenant_id, f.user.id]);
 }
 
+test('MCP quality feedback merges before claim and remains separate afterwards', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const page = await f.seed('Correction target', { body: 'The original claim' });
+  const report = (session_id: string) => f.mcp('feedback', {
+    session_id, items: [{ page_id: page, rev: 1, type: 'wrong', note: session_id }]
+  });
+  for (const session of ['first note', 'second note']) {
+    assert.deepEqual(await report(session), { items: [{ accepted: true }] });
+  }
+  const claimed = (await claimTask(f.db))!.task;
+  const input = claimed.input;
+  assert.deepEqual(await report('after claim'), { items: [{ accepted: true }] });
+  assert.deepEqual(await f.db.query(
+    "select input from task where kind = 'correct' and page_ids = array[$1::uuid]", [page]), [{ input }]);
+  const saved = await f.db.query<{ id: string; note: string }>(
+    'select id, note from feedback where page_id = $1 order by note', [page]);
+  assert.deepEqual(saved.map(({ note }) => note), ['after claim', 'first note', 'second note']);
+  mockModels(t, () => toolReply('submit_correction', {
+    title: 'Corrected detail', body: 'The corrected claim', tags: ['correction'], reason: 'Feedback provides the correction'
+  }));
+  await executeTask(f.db, claimed, {}, signal());
+  const { draft } = await f.taskItem(claimed.id);
+  const { evidence } = await f.result('draft/get', { id: draft.id });
+  assert.deepEqual(evidence.filter(({ locator }: { locator: string }) => locator.startsWith('feedback:'))
+    .map(({ locator }: { locator: string }) => locator).sort(), saved.slice(1).map(({ id }) => `feedback:${id}`).sort());
+});
+
+test('a stale feedback correction ends after a conflict rejection without another run', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const page = await f.seed('Conflict target', { body: 'Original' });
+  await f.mcp('feedback', {
+    items: [{ page_id: page, rev: 1, type: 'wrong', note: 'Correct the original' }]
+  });
+  const { draft_id: independent } = await f.result('draft/submit', {
+    op: 'update', target_page_id: page, base_rev: 1, proposed: { body: 'Independent update' },
+    source_type: 'tool_verified', evidence: [{ locator: 'file:independent' }]
+  });
+  mockModels(t, ({ context }) => context?.stage === 'correct' ? toolReply('submit_correction', {
+    body: 'Update based on feedback', tags: ['correction'], reason: 'Corrects the original'
+  }) : context?.stage === 'tag' ? { tags: ['independent'] } : verdict());
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  const { items: [task] } = await f.result('task/list', { kind: 'correct' });
+  const approval = await f.result('draft/approve', { id: independent, reason: 'Publish independent update' });
+  assert.equal(approval.state, 'approved');
+  await runReviewBatch(f.db, {});
+  const draft = await f.result('draft/get', { id: task.draft.id });
+  assert.deepEqual([draft.state, draft.decision.reason], ['rejected', 'conflict']);
+  const runs = () => f.db.query(`
+    select r.id from agent_run r join conversation c on c.id = r.conversation_id
+    where c.task_id = $1 order by r.id`, [task.id]);
+  const firstRun = await runs();
+  assert.equal(firstRun.length, 1);
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  assert.deepEqual(await runs(), firstRun);
+  assert.deepEqual(await f.db.query("select state, page_revs from task where kind = 'correct' and page_ids = array[$1::uuid]",
+    [page]), [{ state: 'done', page_revs: [1] }]);
+});
+
+test('daily scans use corroborated tag evidence once and defer evidence for a running refresh', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const locked = await f.seed('Locked tag evidence', { body: 'A HYDRAULICS guide.', tags: ['keep'] });
+  const removal = await f.seed('Removal evidence', { tags: ['obsolete'] });
+  const failed = await f.seed('Failed tag evidence', { body: 'The gaskets fit.' });
+  const single = await f.seed('Single session evidence', { body: 'A spindle fits.' });
+  const mixed = await f.seed('Mixed tag evidence', { body: 'A shaft and a bearing fit.', tags: ['oldterm'] });
+  const working = await f.seed('Running tag refresh', { body: 'A turbine guide.' });
+  for (const page of [locked, failed, single, mixed, working]) await f.chunks(page, embeddingVector(1));
+  await f.result('page/tags/set', { id: locked, tags: ['keep'], locked: true,
+    expected: { tags: ['keep'], tags_locked: false } });
+  const ordinary = await f.createTask({ kind: 'refresh_tags', page_ids: [working] });
+  const claimed = (await claimTask(f.db))!.task;
+  assert.equal(claimed.id, ordinary.id);
+  const queued = await f.createTask({ kind: 'refresh_tags', page_ids: [locked] });
+  mockModels(t, ({ context }) => {
+    if (context?.stage !== 'tag') return;
+    if (!context.evidence) return { tags: ['ordinary'] };
+    if (context.id === failed) return new Response(null, { status: 401 });
+    return { tags: context.evidence.add.length ? context.evidence.add
+      : context.evidence.remove.includes('obsolete') ? ['replacement'] : ['unexpected'] };
+  });
+  async function vote(page_id: string, q: string, type: 'helpful' | 'irrelevant', session_id: string) {
+    const { request_id } = await f.mcp('query', { q, rows: 50 });
+    await f.log(request_id);
+    assert.deepEqual(await f.mcp('feedback', { session_id, items: [{ page_id, rev: 1, type, request_id }] }),
+      { items: [{ accepted: true }] });
+  }
+  for (const session of ['one', 'two']) {
+    await vote(locked, 'hydraulics', 'helpful', session);
+    await vote(removal, 'obsolete', 'irrelevant', session);
+    await vote(failed, 'gaskets', 'helpful', session);
+    await vote(single, 'spindle', 'helpful', 'same');
+    await vote(working, 'turbine', 'helpful', session);
+  }
+  await vote(mixed, 'shaft', 'helpful', 'one');
+  await vote(mixed, 'bearing', 'helpful', 'two');
+  await vote(mixed, 'oldterm', 'irrelevant', 'two');
+
+  const refreshes = () => f.db.query<{ id: string; page_id: string; state: string }>(`
+    select id, page_ids[1] as page_id, state from task where kind = 'refresh_tags' order by created_at, id`);
+  const scan = (day: number) => scanConsolidation(f.db, {}, new Date(`2026-11-${day}T19:00:00Z`),
+    async () => assert.fail('Unexpected scan failure'), signal());
+  await scan(20);
+  const firstTasks = await refreshes();
+  assert.deepEqual(firstTasks.map(({ page_id }) => page_id).sort(), [locked, removal, failed, working].sort());
+  assert.equal(firstTasks.find(({ page_id }) => page_id === locked)?.id, queued.id);
+  assert.equal(firstTasks.find(({ page_id }) => page_id === working)?.state, 'running');
+  await executeTask(f.db, claimed, {}, signal());
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  const lockedPage = await f.result('page/get', { id: locked });
+  assert.deepEqual([lockedPage.tags, lockedPage.tags_locked], [['keep', 'hydraulics'], true]);
+  assert.deepEqual((await f.result('page/get', { id: removal })).tags, ['replacement']);
+  assert.deepEqual((await f.result('page/get', { id: working })).tags, ['ordinary']);
+  const firstFailure = (await refreshes()).filter(({ page_id }) => page_id === failed);
+  assert.equal(firstFailure[0].state, 'failed');
+
+  await scan(21);
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  const after = await refreshes();
+  assert.deepEqual(after.filter(({ page_id }) => page_id === failed), firstFailure);
+  assert.equal(after.length, firstTasks.length + 1);
+  assert.deepEqual((await f.result('page/get', { id: working })).tags, ['turbine']);
+});
+
+test('consolidation publishes to the page with in-window helpful sessions before recalls', async t => {
+  const f = await retrievalFixture(t);
+  const recalled = await f.seed('recall calibration', { body: 'Most recalled original' });
+  const helpful = await f.seed('helpful calibration', { body: 'The original that helped' });
+  mockModels(t, ({ context }) => context?.stage === 'consolidate'
+    ? toolReply('submit_consolidation', {
+      title: 'Calibration guidance', body: 'The combined calibration guidance',
+      tags: ['calibration'], reason: 'Combines both pages'
+    }) : verdict());
+  for (const [page_id, session_id] of [[recalled, 'old one'], [recalled, 'old two'], [helpful, 'current']]) {
+    const { request_id } = await f.mcp('query', { q: 'calibration' });
+    await f.log(request_id);
+    assert.deepEqual(await f.mcp('feedback', {
+      session_id, items: [{ page_id, rev: 1, type: 'helpful', request_id }]
+    }), { items: [{ accepted: true }] });
+    if (page_id === recalled) {
+      await f.db.tx(async tx => {
+        await tx.query("update feedback set created_at = created_at - interval '31 days' where request_id = $1", [request_id]);
+        // Move the log through an insert so TimescaleDB routes it to the historical chunk.
+        await tx.query(`
+          with moved as (delete from log_access where request_id = $1 returning *)
+          insert into log_access (time, tenant_id, subject_id, fields, request_id, key_id, tool, query,
+            hit_count, degraded, principal_type, principal_id, channel)
+          select time - interval '31 days', tenant_id, subject_id, fields, request_id, key_id, tool, query,
+            hit_count, degraded, principal_type, principal_id, channel from moved`, [request_id]);
+      });
+    }
+  }
+  await f.db.query(`
+    insert into metric_page (time, name, labels, value)
+    values (public.time_bucket('1 hour', now()), 'page_recalls',
+      jsonb_build_object('tenant_id', $1::uuid, 'page_id', $2::uuid), 100)
+    on conflict (name, labels, time) do update set value = excluded.value`, [f.user.tenant_id, recalled]);
+  const task = await f.createTask({ kind: 'consolidate', page_ids: [recalled, helpful] });
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  await runReviewBatch(f.db, {});
+  const published = await f.taskItem(task.id);
+  assert.equal(published.draft?.page?.id, helpful, JSON.stringify(published));
+  const absorbed = await f.mcp('read', { id: recalled });
+  assert.deepEqual([absorbed.status, absorbed.superseded_by?.id], ['archived', helpful]);
+});
+
 test('整理分组', async t => {
   {
     const candidates = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, kind: 'fragment' as const }));

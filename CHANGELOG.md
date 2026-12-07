@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 模型设置支持配置、测试和停用百炼重排。配置后，MCP 的非空查询可重排普通命中。[模型配置 API](docs/03-api.md#模型供应商与模型配置)
+
+### 变更
+
+- MCP 与 API 首次写入带说明的质量反馈可触发当前版本的修正任务。每日整理使用相关性反馈刷新标签，并优先保留在检索中被更多会话标为有用的合并目标页。[整理与维护任务](docs/decisions/06-upkeep-tasks.md)
+
 ## [0.3.0] - 2026-12-07
 
 从 0.2.0 升级：先按[部署说明](deploy/README.md#升级)或 [Docker 升级](deploy/docker/README.md#5-升级)升级服务，会执行新迁移 `0003_board_cursor_host.sql`；再按[客户端升级](clients/README.md#升级)在各台机器重跑安装器。

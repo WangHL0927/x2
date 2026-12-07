@@ -5,7 +5,7 @@ import { normalizeKey, normalizeTags } from '../src/shared/keys.ts';
 import { queryTerms } from '../src/memory/pages.ts';
 import { splitMarkdown } from '../src/ai/chunking.ts';
 import { embeddingVector } from './fixtures.ts';
-import { fixtureModelLabel, mockModels, retrievalFixture } from './retrieval-fixtures.ts';
+import { fixtureModelLabel, fixtureProvider, mockModels, retrievalFixture } from './retrieval-fixtures.ts';
 
 test('keys and tags normalize, and Markdown tables and fences stay in one chunk', () => {
   assert.equal(normalizeKey('  ＳＡＥ　Deploy  中文  '), 'sae deploy 中文');
@@ -137,6 +137,63 @@ test('search separates up to three matching pinned pages and keeps remaining mat
   assert.ok(pinnedIds.every(id => !hitIds.includes(id)));
   assert.ok(!pinnedIds.includes(unrelated) && !hitIds.includes(unrelated));
   assert.deepEqual((await f.result('memory/query', {})).pinned, []);
+});
+
+test('MCP reranks ordinary hits and falls back to exactly the exposed RRF results', async t => {
+  const f = await retrievalFixture(t);
+  const firstPin = await f.seed('calibration first pin', { kind: 'rule' });
+  const secondPin = await f.seed('calibration second pin', { kind: 'rule' });
+  const first = await f.seed('calibration first');
+  const second = await f.seed('calibration second');
+  const correct = await f.seed('calibration correct', { body: 'Precise calibration guidance' });
+  await f.db.query(`
+    update page p set updated_at = now() - entry.rank * interval '1 second'
+    from unnest($1::uuid[]) with ordinality as entry(id, rank) where p.id = entry.id`,
+  [[firstPin, secondPin, first, second, correct]]);
+  const args = { q: 'calibration', rows: 2 };
+  const config = { provider_id: (await fixtureProvider(f.db, f.user,
+    'https://fixture.invalid/compatible-api/v1', 'rerank')).id, model: 'test-rerank', timeout_ms: 50 };
+  let response: 'success' | 'malformed' | 'timeout' | 'unavailable' = 'success';
+  mockModels(t, async ({ url, documents, query, top_n }, signal) => {
+    if (!documents) return;
+    if (new URL(url).pathname !== '/compatible-api/v1/reranks'
+      || (query !== args.q && query !== 'test') || top_n !== documents.length) {
+      return new Response(null, { status: 400 });
+    }
+    if (response === 'unavailable') return new Response(null, { status: 503 });
+    if (response === 'timeout') await setTimeout(100, undefined, { signal });
+    if (response === 'malformed') {
+      return Response.json({ results: documents.map(() => ({ index: 0, relevance_score: 1 })) });
+    }
+    return Response.json({ results: documents.map((document, index) => ({
+      index, relevance_score: document === 'calibration correct\nPrecise calibration guidance' ? 1 : 0
+    })) });
+  });
+  const baseline = await f.mcp('query', args);
+  const ids = (hits: { id: string }[]) => hits.map(({ id }) => id);
+  assert.deepEqual(ids(baseline.hits), [first, second]);
+  await f.result('rerank/save', config);
+  const reranked = await f.mcp('query', args);
+  assert.deepEqual(ids(reranked.pinned), [firstPin, secondPin]);
+  assert.deepEqual(ids(reranked.hits), [correct, first]);
+
+  async function returned(requestId: string) {
+    await f.log(requestId);
+    return (await f.db.one<{ items: { id: string; reranked?: boolean; rrf_rank?: number }[] }>(
+      "select fields->'returned' as items from log_access where request_id = $1", [requestId]))!.items;
+  }
+  assert.deepEqual((await returned(reranked.request_id)).map(({ id, reranked, rrf_rank }) => [id, reranked, rrf_rank]),
+    [[firstPin, undefined, undefined], [secondPin, undefined, undefined], [correct, true, 3], [first, true, 1]]);
+  for (const failure of ['malformed', 'timeout'] as const) {
+    response = failure;
+    const fallback = await f.mcp('query', args);
+    assert.deepEqual([fallback.pinned, fallback.hits], [baseline.pinned, baseline.hits]);
+    assert.deepEqual(ids(await returned(fallback.request_id)), [firstPin, secondPin, first, second]);
+  }
+  response = 'unavailable';
+  assert.equal((await f.result('rerank/test', config)).ok, false);
+  response = 'malformed';
+  assert.equal((await f.result('rerank/test', config)).ok, false);
 });
 
 test('retrieval usefulness totals match the trend and exclude browsing and non-MCP feedback', async t => {

@@ -19,6 +19,8 @@ import { buildServer } from '../src/main.ts';
 import { migrate } from '../src/shared/migrate.ts';
 import { runReviewBatch } from '../src/intake/review-worker.ts';
 import { hashPassword } from '../src/access/passwords.ts';
+import { runTaskBatch } from '../src/upkeep/task-worker.ts';
+import { fixtureAgentModel, fixtureProvider, mockModels, toolReply } from './retrieval-fixtures.ts';
 
 const url = testDatabaseUrl();
 const schema = 'test_api_' + randomBytes(8).toString('hex');
@@ -677,18 +679,36 @@ test('draft channel follows the transport used by the same user', async () => {
   assert.deepEqual(channels, ['console', 'api', 'mcp']);
 });
 
-test('wrong feedback queues a correction only from a console session', async () => {
+test('automatic correction runs once per revision after no_change or failure, with console override', async t => {
+  const completed = await publish(creation('drafts', 'Confirmed wording'));
+  const failed = await publish(creation('drafts', 'Unavailable correction model'));
   await db.query('update tenant set automation_user_id = $1 where id = $2', [userActor.id, userActor.tenant_id]);
-  const { page_id } = await publish(creation('drafts', 'Feedback channel fixture'));
-  const payload = { items: [{ page_id, rev: 1, type: 'wrong', note: 'Fixture correction' }] };
-  const corrections = async () => (await db.one<{ count: number }>(
-    "select count(*)::int from task where kind = 'correct' and $1 = any(page_ids)", [page_id]))!.count;
-
-  await json('POST', '/v1/feedback/submit', admin, payload);
-  assert.equal(await corrections(), 0);
+  const { id: providerId } = await fixtureProvider(db, userActor);
+  await fixtureAgentModel(db, userActor, providerId, 'curator', 'test-correction');
+  const noChange = { no_change: true, reason: 'Confirmed wording is correct' };
+  mockModels(t, ({ context }) => context?.page?.id === completed.page_id
+    ? toolReply('submit_correction', noChange) : new Response(null, { status: 401 }));
+  const payload = (page_id: string) => ({ items: [{ page_id, rev: 1, type: 'wrong', note: 'Fixture correction' }] });
+  const vote = (page: string, session_id: string) =>
+    json<{ items: FeedbackReceipt[] }>('POST', '/v1/feedback/submit', admin, { ...payload(page), session_id });
+  const corrections = (page: string) => db.query(
+    "select state, result from task where kind = 'correct' and page_ids = array[$1::uuid] order by created_at, id", [page]);
+  const cases = [
+    [completed.page_id, { state: 'done', result: noChange }],
+    [failed.page_id, { state: 'failed', result: { error: 'ai_auth_failed' } }]
+  ] as const;
+  for (const [page] of cases) assert.deepEqual(await vote(page, 'first'), { items: [{ accepted: true }] });
+  await runTaskBatch(db, {}, new AbortController().signal, new Date('2026-11-20T00:00:00Z'));
   const cookie = cookieFrom(await login());
-  result(await browser('POST', '/v1/feedback/submit', { cookie, payload }));
-  assert.equal(await corrections(), 1);
+  for (const [page, finished] of cases) {
+    assert.deepEqual(await corrections(page), [finished]);
+    assert.deepEqual(await vote(page, 'second'), { items: [{ accepted: true }] });
+    assert.deepEqual(await db.query('select session_key from feedback where page_id = $1 order by session_key', [page]),
+      [{ session_key: 'first' }, { session_key: 'second' }]);
+    assert.deepEqual(await corrections(page), [finished]);
+    result(await browser('POST', '/v1/feedback/submit', { cookie, payload: payload(page) }));
+    assert.deepEqual(await corrections(page), [finished, { state: 'queued', result: null }]);
+  }
 });
 
 test('board MCP sets, lists and deletes cards and reports permission and expiry errors', async () => {

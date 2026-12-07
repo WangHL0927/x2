@@ -68,7 +68,7 @@ export async function handleMcp(ctx: Context, req: FastifyRequest, reply: Fastif
       const requestId = attributed && (readCalls++ > 0 || req.headers['x-request-id']) ? randomUUID() : ctx.request_id;
       const raw = params.arguments ?? {};
       const context = { ...ctx, request_id: requestId };
-      const result = await tools[name].run(context, raw);
+      const result = name === 'query' ? await query(context, raw, req.signal) : await tools[name].run(context, raw);
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     } catch (error) {
       const response = errorResponse(error);

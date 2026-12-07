@@ -1,6 +1,6 @@
 export { retrievalStatus } from './index-state.ts';
 export { indexIntervalMs, indexRetryDelayMs, runIndexBatch } from './index-worker.ts';
-export { feedback, query, read, relatedPages, relatedReviewPages } from './pages.ts';
+export { feedback, query, queryTerms, read, relatedPages, relatedReviewPages } from './pages.ts';
 export type { Content, Page } from './pages.ts';
 export { tagVocabulary, writeTags } from './tags.ts';
 export type { TagState } from './tags.ts';

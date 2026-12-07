@@ -3,6 +3,7 @@ import { EmbeddingError, embeddingSettings } from './embedding.ts';
 import { chatErrorCode, modelClient } from './model-client.ts';
 import { apiKeyRequired, connectionInput, modelConfigInput, providerConnection } from './model-providers.ts';
 import type { ModelConfig, ModelTarget } from './model-providers.ts';
+import { rerankClient } from './rerank.ts';
 
 const testErrors: Record<ReturnType<typeof chatErrorCode>, string> = {
   ai_auth_failed: 'Model provider authentication failed',
@@ -59,6 +60,19 @@ export async function testChatModel(ctx: ModelTarget, { provider_id, model, time
     if (!result?.choices?.length) throw new Error('Invalid chat completion response');
   } catch (error) {
     return modelTestError(chatErrorCode(error));
+  }
+  return { ok: true as const };
+}
+
+export async function testRerankConfig(ctx: ModelTarget, raw: unknown, signal?: AbortSignal) {
+  const { provider_id, model, timeout_ms } = parse(modelConfigInput, raw);
+  const rerank = rerankClient({ ...await providerConnection(ctx, provider_id), model, timeout: timeout_ms });
+  try {
+    await rerank('test', ['test', 'another document'], signal);
+  } catch (error) {
+    return error instanceof ApiError
+      ? { ok: false as const, ...error.toObject() }
+      : modelTestError('ai_call_failed');
   }
   return { ok: true as const };
 }

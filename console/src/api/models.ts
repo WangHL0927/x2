@@ -37,3 +37,11 @@ export function useEmbeddingConfig() {
       post<ModelConfig | null>('/embedding/get', {}, signal).then(({ result }) => result)
   })
 }
+
+export function useRerankConfig() {
+  return useQuery({
+    queryKey: ['rerank-config'],
+    queryFn: ({ signal }) =>
+      post<ModelConfig | null>('/rerank/get', {}, signal).then(({ result }) => result)
+  })
+}

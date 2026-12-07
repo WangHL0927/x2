@@ -16,7 +16,9 @@ const taskKind = z.enum(['consolidate', 'correct', 'refresh_tags']);
 const taskState = z.enum(['queued', 'running', 'done', 'failed', 'dismissed']);
 export type TaskKind = z.infer<typeof taskKind>;
 type TaskState = z.infer<typeof taskState>;
-type TaskInput = { instruction?: string; feedback_ids?: string[]; rerun?: boolean };
+type TagEvidence = { feedback_ids: string[]; remove: string[]; add: string[] };
+type TagEvidenceCandidates = Record<'remove' | 'add', Map<string, string[]>>;
+type TaskInput = { instruction?: string; feedback_ids?: string[]; rerun?: boolean; auto?: true; evidence?: TagEvidence };
 type TaskResult = { no_change: true; reason: string } | { error: string } | { tags: string[] };
 export type Task = {
   id: string; tenant_id: string; kind: TaskKind; space_id: string; page_ids: string[]; page_revs: number[];
@@ -26,6 +28,8 @@ export type Task = {
 
 const attemptLimit = 3;
 const lease = "interval '10 minutes'";
+const correctionFeedbackLimit = 10;
+const tagEvidenceTermLimit = 20;
 
 export const maxConsolidatePages = 30;
 export const taskPrincipal = (task: Task): Principal => ({
@@ -46,7 +50,33 @@ function lockTaskSpace(client: PoolClient, spaceId: string) {
 type Enqueue = {
   tenantId: string; kind: TaskKind; pageIds: string[]; input?: TaskInput;
   principalId?: string; requester?: Access; expectedRev?: number; retry?: Task;
+  tagEvidence?: TagEvidenceCandidates;
 };
+
+function mergeTagEvidence(candidates: TagEvidenceCandidates, previous?: TagEvidence): TagEvidence | undefined {
+  const evidence: TagEvidence = {
+    feedback_ids: [...(previous?.feedback_ids ?? [])],
+    remove: [...(previous?.remove ?? [])], add: [...(previous?.add ?? [])]
+  };
+  const ids = new Set(evidence.feedback_ids);
+  for (const direction of ['remove', 'add'] as const) {
+    const terms = evidence[direction];
+    for (const [term, supports] of candidates[direction]) {
+      if (!terms.includes(term)) {
+        if (terms.length >= tagEvidenceTermLimit) continue;
+        terms.push(term);
+      }
+      for (const id of supports) ids.add(id);
+    }
+  }
+  if (ids.size === evidence.feedback_ids.length) return;
+  return { ...evidence, feedback_ids: [...ids] };
+}
+
+// A publication can advance an open refresh to a new revision. Keep its consumed IDs as history.
+const clearTagCandidates = `case when input ? 'evidence' then
+  jsonb_set(input, '{evidence}', input->'evidence' || '{"remove":[],"add":[]}'::jsonb)
+  else input end`;
 
 function invalidPageCount() {
   return invalidField('page_ids', 'Invalid number of pages for this task', 'invalid_page_count');
@@ -54,6 +84,7 @@ function invalidPageCount() {
 
 export async function enqueueTask(client: PoolClient, options: Enqueue): Promise<string | null> {
   const { tenantId, kind, requester, retry } = options;
+  let input = options.input ?? {};
   const pageIds = [...new Set(options.pageIds.map(id => id.toLowerCase()))].sort();
   const consolidate = kind === 'consolidate';
   const reject = (error: ApiError) => {
@@ -99,16 +130,44 @@ export async function enqueueTask(client: PoolClient, options: Enqueue): Promise
   }
   const overlap = new ApiError('task_overlap', 'A task or draft already uses these pages');
   const revs = pages.map(page => page.rev);
+  if (kind === 'correct' && input.auto) {
+    const { rows: [prior] } = await client.query<{ id: string }>(`
+      select id from task where tenant_id = $1 and space_id = $2 and kind = 'correct'
+        and page_ids = $3::uuid[] and page_revs @> $4::int[] and input @> '{"auto":true}'
+      order by created_at desc, id desc limit 1`, [tenantId, first.space_id, pageIds, revs]);
+    if (prior) {
+      const feedbackId = input.feedback_ids![0];
+      const saved = await client.query(`
+        update task set input = jsonb_set(input, '{feedback_ids}',
+          coalesce(input->'feedback_ids', '[]'::jsonb) || jsonb_build_array($3::text))
+        where id = $1 and state = 'queued' and page_revs = $2::int[] and not (input ? 'instruction')
+          and input @> '{"auto":true}' and not coalesce(input->'feedback_ids' ? $3, false)
+          and jsonb_array_length(coalesce(input->'feedback_ids', '[]'::jsonb)) < $4`,
+      [prior.id, revs, feedbackId, correctionFeedbackLimit]);
+      return saved.rowCount ? prior.id : null;
+    }
+  }
   if (kind === 'refresh_tags') {
     const { rows: [existing] } = await client.query<Task>(`
       select * from task where space_id = $1 and kind = 'refresh_tags'
         and ${taskOpen} and page_ids && $2::uuid[] for update`, [first.space_id, pageIds]);
     if (existing) {
       if (retry) return reject(overlap);
+      if (options.tagEvidence) {
+        if (existing.state !== 'queued' || existing.page_revs[0] !== first.rev) return null;
+        const evidence = mergeTagEvidence(options.tagEvidence, existing.input.evidence);
+        if (!evidence) return null;
+        const saved = await client.query(`
+          update task set input = jsonb_set(input, '{evidence}', $3::jsonb)
+          where id = $1 and state = 'queued' and page_revs = $2::int[]`,
+        [existing.id, revs, JSON.stringify(evidence)]);
+        return saved.rowCount ? existing.id : null;
+      }
       if (existing.page_revs[0] !== first.rev) {
         await client.query(`
           update task set page_revs = $2, input = case when state = 'running'
-            then input || '{"rerun":true}'::jsonb else input end where id = $1`, [existing.id, revs]);
+            then (${clearTagCandidates}) || '{"rerun":true}'::jsonb
+            else ${clearTagCandidates} end where id = $1`, [existing.id, revs]);
       }
       return existing.id;
     }
@@ -133,11 +192,16 @@ export async function enqueueTask(client: PoolClient, options: Enqueue): Promise
     await requeueTask(client, retry.id, revs);
     return retry.id;
   }
+  if (options.tagEvidence) {
+    const evidence = mergeTagEvidence(options.tagEvidence);
+    if (!evidence) return null;
+    input = { ...input, evidence };
+  }
   const { rows: [task] } = await client.query<{ id: string }>(`
     insert into task (tenant_id, kind, space_id, page_ids, page_revs, input,
       principal_id, dedup_key)
     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-  [tenantId, kind, first.space_id, pageIds, revs, options.input ?? {}, principalId, dedup]);
+  [tenantId, kind, first.space_id, pageIds, revs, input, principalId, dedup]);
   return task.id;
 }
 
@@ -232,8 +296,13 @@ export async function requeueTask(client: PoolClient, taskId: string, revs?: num
     update task t set state = 'queued', page_revs = coalesce($2::int[], array(
         select p.rev from unnest(t.page_ids) with ordinality as entry(id, ordinal)
         left join page p on p.id = entry.id and p.space_id = t.space_id order by entry.ordinal
-      )), attempts = 0, run_after = now(), result = null, cooldown_until = null, lease_until = null
-    where t.id = $1 and t.state <> 'running'`, [taskId, revs ?? null]);
+      )), attempts = 0, run_after = now(), result = null, cooldown_until = null, lease_until = null,
+      input = case when t.kind = 'refresh_tags' and t.page_revs <> $2::int[]
+        then ${clearTagCandidates} else input end
+    where t.id = $1 and t.state <> 'running'
+      and ($2::int[] is not null or not (
+        t.kind = 'correct' and t.input ? 'feedback_ids' and not (t.input ? 'instruction')
+      ))`, [taskId, revs ?? null]);
 }
 
 export async function setDraftTaskCooldown(client: PoolClient, taskId: string) {
@@ -337,7 +406,9 @@ export async function changeTask({ db, actor }: Context, raw: unknown, action: '
       if (task.state !== 'failed' && task.state !== 'dismissed') throw invalid;
       await enqueueTask(client, {
         tenantId: actor.tenant_id, kind: task.kind, pageIds: task.page_ids,
-        requester: rights, principalId: task.principal_id, retry: task
+        requester: rights, principalId: task.principal_id, retry: task,
+        // Feedback-driven corrections belong to one revision; a retry must not take a later revision's quota.
+        ...(task.kind === 'correct' && task.input.auto && { expectedRev: task.page_revs[0] })
       });
     } else {
       if (!(task.state === 'queued' || task.state === 'failed' || (task.state === 'running' && task.expired))) {

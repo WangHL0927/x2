@@ -10,23 +10,27 @@ type FormConfig = ModelConfig & { context_window?: number; max_output_tokens?: n
 
 type Props = {
   agentId?: string
+  rerank?: boolean
   config?: { [K in keyof FormConfig]: FormConfig[K] | null }
   providers: Provider[]
 }
 
-const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
+const ModelConfigForm: React.FC<Props> = ({ agentId, rerank, config, providers }) => {
   const { formatMessage } = useIntl()
   const { message } = App.useApp()
   const client = useQueryClient()
   const [form] = Form.useForm<FormConfig>()
-  const [busy, setBusy] = useState<'save' | 'test'>()
+  const [busy, setBusy] = useState<'save' | 'test' | 'clear'>()
   const model = Form.useWatch('model', form)?.trim()
   const providerId = Form.useWatch('provider_id', form)
   const endpoint = providers.find(({ id }) => id === providerId)?.base_url
   const savedEndpoint = providers.find(({ id }) => id === config?.provider_id)?.base_url
-  const reindex = !agentId && model && (model !== config?.model || endpoint !== savedEndpoint)
+  const reindex =
+    !agentId && !rerank && model && (model !== config?.model || endpoint !== savedEndpoint)
   const required = formatMessage({ id: 'common.required' })
   const options = providers.map(({ id, name }) => ({ value: id, label: name }))
+  const base = rerank ? '/rerank' : '/embedding'
+  const configKey = rerank ? 'rerank-config' : 'embedding-config'
 
   async function run(
     action: 'save' | 'test',
@@ -37,7 +41,7 @@ const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
       const body = { provider_id, model: model.trim(), timeout_ms }
       if (action === 'test') {
         const { result } = await post<ModelTestResult>(
-          agentId ? '/agent/model/test' : '/embedding/test',
+          agentId ? '/agent/model/test' : `${base}/test`,
           agentId ? { ...body, id: agentId } : body
         )
         if (result.ok) void message.success(formatMessage({ id: 'provider.testSucceeded' }))
@@ -50,10 +54,10 @@ const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
             context_window,
             max_output_tokens
           })
-        else await post('/embedding/save', body)
+        else await post(`${base}/save`, body)
         void message.success(formatMessage({ id: 'common.saved' }))
         await Promise.all(
-          [agentId ? 'agents' : 'embedding-config', 'status'].map((key) =>
+          [agentId ? 'agents' : configKey, 'status'].map((key) =>
             client.invalidateQueries({ queryKey: [key] })
           )
         )
@@ -72,10 +76,23 @@ const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
     if (values) await run('test', values)
   }
 
+  async function clear() {
+    setBusy('clear')
+    try {
+      await post('/rerank/clear', {})
+      void message.success(formatMessage({ id: 'common.saved' }))
+      await client.invalidateQueries({ queryKey: ['rerank-config'] })
+    } catch (error) {
+      void message.error(formatRequestError(error, formatMessage))
+    } finally {
+      setBusy(undefined)
+    }
+  }
+
   return (
     <Form<FormConfig>
       form={form}
-      name="model_configuration"
+      name={rerank ? 'rerank_configuration' : 'model_configuration'}
       layout="vertical"
       initialValues={config}
       onFinish={(values) => void run('save', values)}
@@ -150,7 +167,7 @@ const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
             <Button
               onClick={() => void test()}
               loading={busy === 'test'}
-              disabled={busy === 'save'}
+              disabled={busy === 'save' || busy === 'clear'}
             >
               {formatMessage({ id: 'provider.test' })}
             </Button>
@@ -158,16 +175,26 @@ const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
               type="primary"
               htmlType="submit"
               loading={busy === 'save'}
-              disabled={busy === 'test'}
+              disabled={busy === 'test' || busy === 'clear'}
             >
               {formatMessage({ id: 'common.save' })}
             </Button>
+            {rerank && config && (
+              <Button
+                onClick={() => void clear()}
+                loading={busy === 'clear'}
+                disabled={busy === 'test' || busy === 'save'}
+              >
+                {formatMessage({ id: 'provider.rerankDisable' })}
+              </Button>
+            )}
           </Flex>
         </Form.Item>
       </Flex>
       {reindex && (
         <Alert type="warning" showIcon title={formatMessage({ id: 'provider.reindex' })} />
       )}
+      {rerank && formatMessage({ id: 'provider.rerankBase' })}
     </Form>
   )
 }
