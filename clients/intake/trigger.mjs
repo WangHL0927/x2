@@ -579,6 +579,7 @@ function boardContext({ full, cards, removed }) {
     length += size;
   }
   if (omitted) lines.push(omitted);
+  if (!cards.length && !removed.length) lines.push('当前没有公告');
   return [...lines, boardEnd].join('\n');
 }
 
@@ -618,7 +619,8 @@ async function pullBoard(base, key, host, sessionId, state) {
     const { code, result } = await response.json();
     if (code === 0 && tokenCount(result?.version) && typeof result.full === 'boolean'
       && Array.isArray(result.cards) && Array.isArray(result.removed)
-      && (result.cards.length || result.removed.length)) {
+      // An empty full snapshot still replaces cards delivered earlier in this session.
+      && (result.cards.length || result.removed.length || (result.full && tokenCount(state.boardVersion)))) {
       return { version: result.version, context: boardContext(result) };
     }
   } catch { /* Board availability never blocks the intake trigger. */ }

@@ -480,6 +480,7 @@ test('board hook injects separately from intake, acknowledges delivery, requests
     updated_by: { type: 'agent', name: 'codex' },
     updated_at: '2026-12-07T02:20:00Z', expires_at: '2026-12-30T16:00:00Z'
   };
+  let emptied = false;
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -487,8 +488,9 @@ test('board hook injects separately from intake, acknowledges delivery, requests
     requests.push({ path: req.url, authorization: req.headers.authorization, ...input });
     const removed = input.full ? [] : [{ space: 'user:whl', key: 'deploy-status', reason: 'expired' }];
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ code: 0, result: { version: 6 + requests.length, full: Boolean(input.full),
-      cards: [card], removed } }));
+    res.end(JSON.stringify({ code: 0, result: emptied
+      ? { version: 6 + requests.length, full: true, cards: [], removed: [] }
+      : { version: 6 + requests.length, full: Boolean(input.full), cards: [card], removed } }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port;
@@ -520,6 +522,11 @@ test('board hook injects separately from intake, acknowledges delivery, requests
   assert.match(context(reloaded), /以下为当前全部公告，替换此前的公告/);
   assert.equal(requests[1]?.full, true);
   assert.equal(requests[1]?.ack, 7);
+  emptied = true;
+  const cleared = await invoke('UserPromptSubmit', '公告还在吗');
+  assert.match(context(cleared), /替换此前的公告\n当前没有公告\n\[\/x2 公告牌\]/);
+  await invoke('UserPromptSubmit', '再看一次');
+  assert.equal(requests[3]?.ack, 9);
   await close();
   assert.equal(f.stop(id), '');
   const offline = await invoke('UserPromptSubmit', '服务已停止');
