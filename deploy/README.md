@@ -183,6 +183,8 @@ cd /opt/x2/server &&
   sudo systemctl start x2
 ```
 
+服务端升级后，按[客户端升级](../clients/README.md#升级)更新各台机器的 hook。
+
 ### 备选：从开发机投放
 
 服务器无法访问 GitHub 或不便构建 console 时，在开发机仓库根目录切到待部署提交，确认工作树干净，再构建并导出。保留旧导出目录（含代码、`console/dist` 和 `REVISION`）。
