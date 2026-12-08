@@ -4,9 +4,13 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+从 0.3.0 升级：按[部署说明](deploy/README.md#升级)或 [Docker 升级](deploy/docker/README.md#5-升级)升级服务，会执行迁移 `0004_rerank_config.sql`、`0005_drop_rerank_config.sql`、`0006_embedding_min_similarity.sql`。设置过 `RETRIEVAL_MIN_SIMILARITY` 的部署，升级后须在 console 的向量配置里重新填写相似度下限。客户端无需重装。
+
 ### 变更
 
-- MCP 与 API 首次写入带说明的质量反馈可触发当前版本的修正任务。每日整理使用相关性反馈刷新标签，并优先保留在检索中被更多会话标为有用的合并目标页。[整理与维护任务](docs/decisions/06-upkeep-tasks.md)
+- MCP 与 API 首次写入带说明的质量反馈可触发当前版本的修正任务。每日整理使用相关性反馈刷新标签，并优先保留在检索中被更多会话标为有用的合并目标页。[整理与维护任务](docs/decisions/06-upkeep-tasks.md)（#22）
 - MCP 查询和 console 搜索中，向量查询可用且页已按当前模型索引时，只靠关键词命中的页须匹配至少两个不同的查询词。单词查询匹配该词即可。[检索规则](docs/decisions/04-retrieval.md)（#21）
 - 相似度下限从 `RETRIEVAL_MIN_SIMILARITY` 移到 console 的向量配置。升级执行迁移 `0006_embedding_min_similarity.sql`。此前通过环境变量设置过下限的部署，升级后须在 console 重新填写才能继续启用该下限。环境变量已失效。[向量配置](docs/decisions/08-model-providers.md)（#21）
 
