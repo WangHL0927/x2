@@ -156,7 +156,6 @@ export async function retrievalFixture(t: TestContext,
 
 type ModelRequest = {
   url: string; model: string; input?: string[]; dimensions?: number; encoding_format?: string;
-  query?: string; documents?: string[]; top_n?: number;
   context?: Record<string, any>;
   messages?: ChatCompletionMessageParam[];
   tools?: ChatCompletionTool[];
@@ -171,7 +170,6 @@ export function mockModels(t: TestContext, handler: (call: ModelRequest, signal?
     const body = JSON.parse(String(init.body));
     const call: ModelRequest = { url: String(url), model: body.model,
       ...(body.input && { input: body.input, dimensions: body.dimensions, encoding_format: body.encoding_format }),
-      ...(body.documents && { query: body.query, documents: body.documents, top_n: body.top_n }),
       ...(body.messages && { messages: body.messages, tools: body.tools, stream: body.stream, tool_choice: body.tool_choice,
         max_tokens: body.max_tokens }),
       ...(body.messages && !body.stream && { context: JSON.parse(body.messages.findLast((message: { role: string }) => message.role === 'user').content) }) };

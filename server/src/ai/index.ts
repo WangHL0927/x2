@@ -17,10 +17,9 @@ export { ChatModelError, chatModelAborted, loadChatModel } from './chat-model.ts
 export type { ChatMessage, ChatModel } from './chat-model.ts';
 export { AgentRunError, assistantMessage, runLoop } from './agent-loop.ts';
 export type { ToolCall } from './agent-loop.ts';
-export { clearRerankConfig, deleteModelProvider, getModelConfig, getModelProvider, getModelSecretKey, listModelProviders,
-  builtinProfile, modelConfigInput, saveEmbeddingConfig, saveModelProvider, saveRerankConfig } from './model-providers.ts';
-export { testChatModel, testEmbeddingConfig, testModelProvider, testRerankConfig } from './model-tests.ts';
-export { loadReranker } from './rerank.ts';
+export { deleteModelProvider, getEmbeddingConfig, getModelProvider, getModelSecretKey, listModelProviders,
+  builtinProfile, modelConfigInput, saveEmbeddingConfig, saveModelProvider } from './model-providers.ts';
+export { testChatModel, testEmbeddingConfig, testModelProvider } from './model-tests.ts';
 export { boundedAnalysisResult, packAnalysis, quoteIn, runAnalysis } from './analysis.ts';
 export type { AnalysisBatchCounts, AnalysisExecution, AnalysisOutcome, AnalysisRuntime, AnalysisStatus } from './analysis.ts';
 export { analysisChunks, bisectAnalysisChunk } from './chunking.ts';

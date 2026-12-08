@@ -330,10 +330,6 @@ export default {
   'provider.testSucceeded': 'Test succeeded',
   'provider.references': 'References',
   'provider.embedding': 'Embedding model',
-  'provider.rerank': 'Reranking model',
-  'provider.rerankDisable': 'Disable reranking',
-  'provider.rerankBase':
-    'Add a separate provider for Model Studio reranking with an endpoint ending in /compatible-api/v1.',
   'provider.timeout': 'Timeout (ms)',
   'provider.test': 'Test',
   'provider.reindex': 'Saving will rebuild the vector index for existing pages.',

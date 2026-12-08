@@ -376,7 +376,6 @@ const results: Record<string, unknown> = {
   },
   '/v1/draft/list': list(draftSummary),
   '/v1/embedding/get': null,
-  '/v1/rerank/get': null,
   '/v1/log/list': {
     items: [{ time: at, type: 'fixture-log-type' }],
     next_cursor: null
