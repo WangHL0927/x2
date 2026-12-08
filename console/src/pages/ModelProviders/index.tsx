@@ -6,7 +6,7 @@ import { App, Button, Card, Popconfirm, Skeleton } from 'antd'
 import { useState } from 'react'
 import { useAgents } from '@/api/agent'
 import { post } from '@/api/client'
-import { type Provider, useEmbeddingConfig, useProviders, useRerankConfig } from '@/api/models'
+import { type Provider, useEmbeddingConfig, useProviders } from '@/api/models'
 import ConsolePage from '@/components/ConsolePage'
 import ModelConfigForm from '@/components/ModelConfigForm'
 import QueryError from '@/components/QueryError'
@@ -19,10 +19,8 @@ const ModelProviders: React.FC = () => {
   const client = useQueryClient()
   const providers = useProviders()
   const embeddingConfig = useEmbeddingConfig()
-  const rerankConfig = useRerankConfig()
   const agents = useAgents()
   const embedding = embeddingConfig.data
-  const rerank = rerankConfig.data
   const [editing, setEditing] = useState<Provider | null>()
   const loading = providers.isPending || embeddingConfig.isPending
 
@@ -32,7 +30,6 @@ const ModelProviders: React.FC = () => {
         ?.filter(({ profile }) => profile?.provider_id === id)
         .map(({ name }) => builtinAgentLabel(name, formatMessage)) ?? []
     if (embedding?.provider_id === id) names.push(formatMessage({ id: 'provider.embedding' }))
-    if (rerank?.provider_id === id) names.push(formatMessage({ id: 'provider.rerank' }))
     return names
   }
 
@@ -108,7 +105,6 @@ const ModelProviders: React.FC = () => {
                   disabled={
                     remove.isPending ||
                     embedding === undefined ||
-                    rerank === undefined ||
                     !agents.data ||
                     references(item.id).length > 0
                   }
@@ -129,20 +125,6 @@ const ModelProviders: React.FC = () => {
           <ModelConfigForm
             key={JSON.stringify(embedding)}
             config={embedding ?? undefined}
-            providers={providers.data}
-          />
-        )}
-      </Card>
-      <Card variant="borderless" title={formatMessage({ id: 'provider.rerank' })}>
-        {rerankConfig.error && (
-          <QueryError error={rerankConfig.error} retry={() => void rerankConfig.refetch()} />
-        )}
-        {(providers.isPending || rerankConfig.isPending) && <Skeleton active />}
-        {providers.data && rerank !== undefined && (
-          <ModelConfigForm
-            key={JSON.stringify(rerank)}
-            rerank
-            config={rerank ?? undefined}
             providers={providers.data}
           />
         )}

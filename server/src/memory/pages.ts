@@ -10,10 +10,10 @@ import type { Database } from '../shared/index.ts';
 import { ApiError, notFound } from '../shared/index.ts';
 import { idInput, parse } from '../shared/index.ts';
 import type { Kind } from '../shared/index.ts';
-import { loadEmbedding, EmbeddingError, loadReranker } from '../ai/index.ts';
+import { loadEmbedding, EmbeddingError } from '../ai/index.ts';
 import type { Embedding } from '../ai/index.ts';
 import { enqueueTask } from '../tasks/index.ts';
-import { log, textKey } from '../shared/index.ts';
+import { textKey } from '../shared/index.ts';
 import { events } from '../shared/index.ts';
 import { feedbackBatchInput, feedbackItemInput, feedbackRequestIdPattern, memoryQueryInput, queryInput, readInput } from './inputs.ts';
 import { hasNegativeFeedback, needsReview, qualityTypes } from '../shared/index.ts';
@@ -42,7 +42,6 @@ export const pageManifestColumns = `p.id, p.title, p.rev, p.tags, p.updated_at, 
     group by heading_path order by min(ordinal)) as headings`;
 
 const agentReadLimit = 20_000;
-const rerankCandidateLimit = 20;
 
 function logRead(ctx: Context, tool: 'query' | 'read', q: string | null,
   returned: { id: string; rev: number; recalled?: boolean }[], degraded: boolean | null = null, durationMs?: number) {
@@ -89,7 +88,6 @@ type MatchRoute = 'keyword' | 'vector';
 type Hit = Pick<Page, 'id' | 'rev' | 'space_id' | 'title' | 'body' | 'kind' | 'updated_at' | 'tags'> & {
   projects: string[];
   matched_by: MatchRoute[];
-  in_project: boolean;
   similarity: number | null;
   chunk_text: string | null;
   chunk_heading: string | null;
@@ -159,7 +157,7 @@ async function searchMatches(db: Database, spaceIds: string[],
       from eligible e left join matched m on m.id = e.id where $11 or m.id is not null
     )
     select tally.total, p.id, p.rev, p.space_id, p.title, p.body, p.tags,
-      p.kind, p.updated_at, batch.in_project, batch.matched_by, batch.similarity, c.text as chunk_text, c.heading_path as chunk_heading,
+      p.kind, p.updated_at, batch.matched_by, batch.similarity, c.text as chunk_text, c.heading_path as chunk_heading,
       ${pageProjects} as projects
       ${related ? `, (select row_to_json(m) from (select ${pageManifestColumns}) m) as manifest,
         case when ${draftVisible} then d.source_type end as source_type,
@@ -228,40 +226,16 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
   const pinned = browse || input.kind ? [] : (await searchMatches(db, spaceIds,
     { ...input, kind: 'rule', rows: 3, page: 1 }, projectId, mode,
     terms, key, embedding, vector, browse, [], rights.read_space_ids)).hits;
-  const rerank = ctx.channel === 'mcp' && !browse && input.page === 1
-    ? await loadReranker(db, rights.tenant_id) : null;
-  const candidateInput = rerank ? { ...input, rows: Math.max(input.rows, rerankCandidateLimit) } : input;
-  const { hits, total } = await searchMatches(db, spaceIds, candidateInput, projectId, mode,
+  const { hits, total } = await searchMatches(db, spaceIds, input, projectId, mode,
     terms, key, embedding, vector, browse, pinned.map(hit => hit.id), rights.read_space_ids);
   const spaceNames = new Map(selected.map(space => [space.id, space.space]));
   const mapHit = (hit: Hit) => queryHit(hit, spaceNames.get(hit.space_id)!, terms);
-  let orderedHits = hits;
-  let rrfRanks: Map<string, number> | undefined;
-  if (rerank && hits.length > 1) {
-    const candidates = hits.slice(0, rerankCandidateLimit);
-    const documents = candidates.map(hit => {
-      const { title, snippet_heading, snippet } = mapHit(hit);
-      const text = [title, ...(snippet_heading ? [snippet_heading] : []), snippet].join('\n');
-      return Array.from(text).slice(0, 1000).join('');
-    });
-    try {
-      const scores = await rerank(input.q, documents, signal, ctx.runBudget);
-      const ranking = candidates.map((hit, index) => ({ hit, score: scores.get(index)! }));
-      ranking.sort((a, b) => Number(b.hit.in_project) - Number(a.hit.in_project) || b.score - a.score);
-      orderedHits = [...ranking.map(({ hit }) => hit), ...hits.slice(candidates.length)];
-      rrfRanks = new Map(hits.map(({ id }, index) => [id, index + 1]));
-    } catch (error) {
-      if (error instanceof ApiError) log.warn('rerank_failed', { reason: error.body.details.reason, request_id: ctx.request_id });
-    }
-  }
-  const shownHits = orderedHits.slice(0, input.rows);
   const metadata = { request_id: ctx.request_id, ...(degraded && { degraded }), ...(browse && { browse: true as const }) };
-  const result = { ...metadata, pinned: pinned.map(mapHit), hits: shownHits.map(mapHit), ...(http && { total }) };
+  const result = { ...metadata, pinned: pinned.map(mapHit), hits: hits.map(mapHit), ...(http && { total }) };
   if (!input.project_only && !input.has_negative_feedback && !input.needs_review) {
     const durationMs = Number((performance.now() - started).toFixed(2));
-    const returned = [...pinned, ...shownHits].map(({ id, rev, matched_by, similarity }, index) => ({
-      id, rev, recalled: !browse, rank: index + 1, matched_by, similarity, pinned: index < pinned.length,
-      ...(index >= pinned.length && rrfRanks && { reranked: true, rrf_rank: rrfRanks.get(id) })
+    const returned = [...pinned, ...hits].map(({ id, rev, matched_by, similarity }, index) => ({
+      id, rev, recalled: !browse, rank: index + 1, matched_by, similarity, pinned: index < pinned.length
     }));
     void logRead(ctx, 'query', input.q, returned, degraded, durationMs);
   }
@@ -269,7 +243,7 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
 }
 
 function queryHit(hit: Hit, space: string, terms: string[]) {
-  const { space_id, body, chunk_text, chunk_heading, matched_by, similarity, in_project, ...fields } = hit;
+  const { space_id, body, chunk_text, chunk_heading, matched_by, similarity, ...fields } = hit;
   const vectorHit = matched_by.includes('vector');
   return { ...fields, space, snippet: snippet(chunk_text ?? body, vectorHit ? [] : terms),
     ...(chunk_heading !== null && { snippet_heading: chunk_heading }) };

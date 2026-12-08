@@ -124,15 +124,11 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 | `POST /provider/list` | `{}` | 用户。返回本租户的 `{items}`，每项为供应商 |
 | `POST /provider/detail` | `{id}` | 用户。返回指定供应商 |
 | `POST /provider/save` | `{id?, name, base_url, api_key?}` | 用户。省略 ID 时新建，返回已保存的供应商 |
-| `POST /provider/delete` | `{id}` | 用户。删除未被内置 Agent、向量模型或重排模型引用的供应商，返回 null |
+| `POST /provider/delete` | `{id}` | 用户。删除未被内置 Agent 或向量模型引用的供应商，返回 null |
 | `POST /provider/test` | `{id?, base_url, api_key?}` | 用户。测试表单中的接口地址和密钥，返回测试结果 |
 | `POST /embedding/get` | `{}` | 用户。返回本租户的向量模型配置，未配置时返回 null |
 | `POST /embedding/save` | `{provider_id, model, timeout_ms}` | 用户。保存向量模型配置，返回已保存的配置 |
 | `POST /embedding/test` | `{provider_id, model, timeout_ms}` | 用户。测试所选向量模型，返回测试结果 |
-| `POST /rerank/get` | `{}` | 用户。返回本租户的重排模型配置，未配置时返回 null |
-| `POST /rerank/save` | `{provider_id, model, timeout_ms}` | 用户。保存重排模型配置，返回已保存的配置 |
-| `POST /rerank/test` | `{provider_id, model, timeout_ms}` | 用户。测试所选重排模型，返回测试结果。上游请求或响应校验失败时 `ok: false` |
-| `POST /rerank/clear` | `{}` | 用户。停用本租户的重排，返回 null |
 | `POST /agent/list` | `{}` | 用户。返回本租户的内置 Agent 和自己管理的外部 Agent，格式为 `{items}`。外部 Agent 项含默认空间、停用时间、授权、key 元数据和最后使用时间 |
 | `POST /agent/create` | `{name}` | 用户。创建 Agent 及其空间，当前用户负责管理 |
 | `POST /agent/update` | `{id, default_space_id?, disabled?}` | 管理者。设置外部 Agent 的默认空间、启用或停用。默认空间传 null 时使用 Agent 自己的空间 |
@@ -215,7 +211,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 - `origin` 为 `{kind: "draft", draft_id, submitter}`、`{kind: "hidden"}` 或 `{kind: "system"}`。关联草稿及其原草稿均可见时才显示草稿身份和来源。`submitter` 为 `{type, id, name}`。正式页没有关联草稿时标为系统写入。REST 另给 `evidence_snippet`：来源草稿证据里第一条非空摘录，没有时为 null。
 - `feedback` 按当前版本和类型计数。console 的 `recalls_30d` 按租户和页面汇总最近 30 个 UTC 自然日（含今天）的 `page_recalls`，无记录时为 0。
 - `/page/related` 返回 `{items: [{id, title}]}`。候选为调用者可见的有效页，排除当前页。先选标题在正文中出现的页（`reference`，标题至少 4 个字符，忽略大小写），再按共享标签数选页（`tag`），最后选共享项目的页（`project`）。同优先级按更新时间倒序、ID 升序排列。
-- query 与 read 异步写入访问日志。query 日志原样保存 `q`，并记录实际返回的 ID、版本和命中数。重排成功时，`returned` 中普通结果带 `reranked: true` 和 `rrf_rank`，后者是重排前在普通结果中的名次，从 1 开始。单独按 `kind` 筛选仍可归属。`project_only`、`has_negative_feedback` 或 `needs_review` 为真时跳过记录。
+- query 与 read 异步写入访问日志。query 日志原样保存 `q`，并记录实际返回的 ID、版本和命中数。单独按 `kind` 筛选仍可归属。`project_only`、`has_negative_feedback` 或 `needs_review` 为真时跳过记录。
 
 ### 页面标签
 
@@ -309,8 +305,6 @@ MCP 使用 Streamable HTTP `POST /mcp` 和 Bearer 鉴权，仅支持 `2026-07-28
 | `intake_standard` | `{}`，返回 `{text}`，包含提交流程及当前入库标准 |
 | `feedback` | 与 REST 共用批量反馈形状 |
 | `board` | `{op: "list", space?}` 返回 `{items}`，列出可读的有效卡。 `{op: "set", ...}` 和 `{op: "delete", ...}` 与 [board REST](#公告牌) 共用参数与返回 |
-
-配置重排后，MCP 非空查询可重排普通结果中的前 20 个候选，返回数量仍由 `rows` 决定。置顶保留原序。上游请求或响应校验失败时，使用原检索顺序。详见[检索决策](decisions/04-retrieval.md)。
 
 ## 错误码
 

@@ -27,8 +27,7 @@ export type ModelConfig = z.infer<typeof modelConfigInput>;
 export type ModelTarget = { db: Database; actor: { tenant_id: string } };
 
 const providerFields = 'id, name, base_url, api_key_hint, created_at, updated_at';
-const configFields = 'provider_id, model, timeout_ms';
-type RetrievalConfig = 'embedding' | 'rerank';
+const embeddingFields = 'provider_id, model, timeout_ms';
 type Provider = { id: string; name: string; base_url: string; api_key_hint: string; created_at: Date; updated_at: Date };
 
 export function apiKeyRequired() {
@@ -99,12 +98,12 @@ export async function builtinProfile(db: Database, tenantId: string, name: Built
   return { ...settings, agent_id, prompt, rev, max_requests, context_window, max_output_tokens };
 }
 
-export async function readModelSettings(db: Database, tenantId: string, kind: RetrievalConfig) {
+async function readModelSettings(db: Database, tenantId: string) {
   const key = getModelSecretKey();
   if (!key) return null;
   const row = await db.one<ModelRow>(`
     select p.id, p.base_url, p.api_key_ciphertext, p.name, c.model, c.timeout_ms
-    from ${kind}_config c join model_provider p on (p.tenant_id, p.id) = (c.tenant_id, c.provider_id)
+    from embedding_config c join model_provider p on (p.tenant_id, p.id) = (c.tenant_id, c.provider_id)
     where c.tenant_id = $1`, [tenantId]);
   return row && modelSettings(row, key);
 }
@@ -115,7 +114,7 @@ export function loadModelSettings(db: Database, tenantId: string) {
   const cached = tenants.get(tenantId);
   if (cached && cached.expires > Date.now()) return cached.settings;
 
-  const entry: CacheEntry = { expires: Date.now() + 30_000, settings: readModelSettings(db, tenantId, 'embedding') };
+  const entry: CacheEntry = { expires: Date.now() + 30_000, settings: readModelSettings(db, tenantId) };
   tenants.set(tenantId, entry);
   return entry.settings.catch(error => {
     if (tenants.get(tenantId) === entry) tenants.delete(tenantId);
@@ -197,29 +196,22 @@ export async function providerConnection({ db, actor }: ModelTarget, id: string,
   }
 }
 
-export async function getModelConfig({ db, actor }: ModelTarget, kind: RetrievalConfig) {
-  return db.one<ModelConfig>(`select ${configFields} from ${kind}_config where tenant_id = $1`, [actor.tenant_id]);
+export async function getEmbeddingConfig({ db, actor }: ModelTarget) {
+  return db.one<ModelConfig>(`select ${embeddingFields} from embedding_config where tenant_id = $1`, [actor.tenant_id]);
 }
 
-async function saveModelConfig({ db, actor }: ModelTarget, raw: unknown, kind: RetrievalConfig) {
+export async function saveEmbeddingConfig({ db, actor }: ModelTarget, raw: unknown) {
   const { provider_id, model, timeout_ms } = parse(modelConfigInput, raw);
   try {
-    const row = await db.one<ModelConfig>(`insert into ${kind}_config (tenant_id, provider_id, model, timeout_ms)
+    const row = await db.one<ModelConfig>(`insert into embedding_config (tenant_id, provider_id, model, timeout_ms)
       values ($1, $2, $3, $4)
       on conflict (tenant_id) do update set provider_id = excluded.provider_id,
         model = excluded.model, timeout_ms = excluded.timeout_ms
-      returning ${configFields}`, [actor.tenant_id, provider_id, model, timeout_ms]);
-    if (kind === 'embedding') invalidateModelSettings(db, actor.tenant_id);
+      returning ${embeddingFields}`, [actor.tenant_id, provider_id, model, timeout_ms]);
+    invalidateModelSettings(db, actor.tenant_id);
     return row!;
   } catch (error) {
     if ((error as { code?: string }).code === '23503') notFound();
     throw error;
   }
-}
-
-export const saveEmbeddingConfig = (ctx: ModelTarget, raw: unknown) => saveModelConfig(ctx, raw, 'embedding');
-export const saveRerankConfig = (ctx: ModelTarget, raw: unknown) => saveModelConfig(ctx, raw, 'rerank');
-
-export async function clearRerankConfig({ db, actor }: ModelTarget) {
-  await db.query('delete from rerank_config where tenant_id = $1', [actor.tenant_id]);
 }
