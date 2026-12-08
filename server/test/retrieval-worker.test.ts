@@ -11,10 +11,10 @@ test('index discards in-flight vectors after a revision', async t => {
   mockModels(t, async () => {
     if (switchWhat === 'rev') await f.db.query("update page set rev = rev + 1, body = 'New body' where id = $1", [id]);
   });
-  assert.equal((await runIndexBatch(f.db, {})).processed, 0);
+  assert.equal((await runIndexBatch(f.db)).processed, 0);
   assert.equal(await f.db.one('select text from page_chunk where page_id = $1', [id]), null);
   switchWhat = 'nothing';
-  assert.equal((await runIndexBatch(f.db, {})).processed, 1);
+  assert.equal((await runIndexBatch(f.db)).processed, 1);
   assert.deepEqual(await f.db.one('select text from page_chunk where page_id = $1', [id]), { text: 'New body' });
 });
 
@@ -22,7 +22,7 @@ test('changing only the embedding endpoint excludes old vectors until reindexing
   const f = await retrievalFixture(t);
   mockModels(t);
   const id = await f.seed('Endpoint-specific index', { body: 'Indexed content' });
-  await runIndexBatch(f.db, {});
+  await runIndexBatch(f.db);
   const search = async () => (await f.mcp('query', { q: '%_!' })).hits.map((hit: { id: string }) => hit.id);
   assert.deepEqual(await search(), [id]);
 
@@ -31,7 +31,7 @@ test('changing only the embedding endpoint excludes old vectors until reindexing
     id: providerId, name, base_url: 'https://fixture.invalid/other/v1', api_key: 'fixture-provider-key'
   });
   assert.deepEqual(await search(), []);
-  await runIndexBatch(f.db, {});
+  await runIndexBatch(f.db);
   assert.deepEqual(await search(), [id]);
 });
 
@@ -41,6 +41,6 @@ test('an index round removes chunks for a deleted page', async t => {
   await f.chunks(id, embeddingVector(1));
   await f.db.query("update page set status = 'deleted', rev = rev + 1 where id = $1", [id]);
 
-  await runIndexBatch(f.db, {});
+  await runIndexBatch(f.db);
   assert.equal(await f.db.one('select 1 from page_chunk where page_id = $1', [id]), null);
 });

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { post } from './client'
-import type { Items } from './types'
+import type { EmbeddingConfig, Items } from './types'
 
 export type Provider = {
   id: string
@@ -9,12 +9,6 @@ export type Provider = {
   api_key_hint: string
   created_at: string
   updated_at: string
-}
-
-export type ModelConfig = {
-  provider_id: string
-  model: string
-  timeout_ms: number
 }
 
 export type ModelTestResult =
@@ -34,6 +28,6 @@ export function useEmbeddingConfig() {
   return useQuery({
     queryKey: ['embedding-config'],
     queryFn: ({ signal }) =>
-      post<ModelConfig | null>('/embedding/get', {}, signal).then(({ result }) => result)
+      post<EmbeddingConfig | null>('/embedding/get', {}, signal).then(({ result }) => result)
   })
 }

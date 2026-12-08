@@ -197,17 +197,17 @@ async function publishTask(client: PoolClient, task: Task, snapshot: TaskSnapsho
   await finishTaskRow(client, task, 'done', null);
 }
 
-export async function executeTask(db: Database, task: Task, env: NodeJS.ProcessEnv, signal: AbortSignal,
+export async function executeTask(db: Database, task: Task, signal: AbortSignal,
   trackUsage?: (call: ModelUsage) => Promise<void>) {
   try {
-    await runClaim(db, task, env, signal, trackUsage);
+    await runClaim(db, task, signal, trackUsage);
   } catch (error) {
     // A claim lost during output writes rolls back the entire publishing transaction.
     if (!(error instanceof TaskLeaseLost || error instanceof BuiltinInterrupted)) throw error;
   }
 }
 
-async function runClaim(db: Database, task: Task, env: NodeJS.ProcessEnv, signal: AbortSignal,
+async function runClaim(db: Database, task: Task, signal: AbortSignal,
   trackUsage?: (call: ModelUsage) => Promise<void>) {
   const deadline = Date.now() + builtinRunTimeMs;
   const kind = task.kind;
@@ -261,7 +261,7 @@ async function runClaim(db: Database, task: Task, env: NodeJS.ProcessEnv, signal
       const context = kind === 'consolidate'
         ? { target_page_id: targetId, pages, previous_rejection: snapshot.previous_rejection }
         : { page: target, instruction: task.input.instruction, feedback: snapshot.feedback };
-      const embedding = await loadEmbedding(db, task.tenant_id, env);
+      const embedding = await loadEmbedding(db, task.tenant_id);
       const active = await db.tx(async tx => {
         if (modelSignal.aborted || !await lockClaim(tx, task)) return;
         const { rows: [principal] } = await tx.query<{ username: string }>(
@@ -323,7 +323,7 @@ export async function runTaskBatch(db: Database, env: NodeJS.ProcessEnv, signal:
       const { task, expired } = claimed;
       const run = job(task.tenant_id);
       try {
-        if (!expired) await executeTask(db, task, env, signal, call =>
+        if (!expired) await executeTask(db, task, signal, call =>
           recordModelUsage(db, task.tenant_id, call));
       } catch (error) {
         run.error ??= 'task_batch_error';

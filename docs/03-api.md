@@ -126,8 +126,8 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 | `POST /provider/save` | `{id?, name, base_url, api_key?}` | 用户。省略 ID 时新建，返回已保存的供应商 |
 | `POST /provider/delete` | `{id}` | 用户。删除未被内置 Agent 或向量模型引用的供应商，返回 null |
 | `POST /provider/test` | `{id?, base_url, api_key?}` | 用户。测试表单中的接口地址和密钥，返回测试结果 |
-| `POST /embedding/get` | `{}` | 用户。返回本租户的向量模型配置，未配置时返回 null |
-| `POST /embedding/save` | `{provider_id, model, timeout_ms}` | 用户。保存向量模型配置，返回已保存的配置 |
+| `POST /embedding/get` | `{}` | 用户。返回本租户的 `{provider_id, model, timeout_ms, min_similarity}`，未配置时返回 null |
+| `POST /embedding/save` | `{provider_id, model, timeout_ms, min_similarity?}` | 用户。保存向量模型配置，返回与 `/embedding/get` 相同的字段 |
 | `POST /embedding/test` | `{provider_id, model, timeout_ms}` | 用户。测试所选向量模型，返回测试结果 |
 | `POST /agent/list` | `{}` | 用户。返回本租户的内置 Agent 和自己管理的外部 Agent，格式为 `{items}`。外部 Agent 项含默认空间、停用时间、授权、key 元数据和最后使用时间 |
 | `POST /agent/create` | `{name}` | 用户。创建 Agent 及其空间，当前用户负责管理 |
@@ -139,6 +139,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 | `POST /agent/key-create` | `{id, name}` | 管理者。返回 `{key}`，只在本次响应返回明文 |
 | `POST /agent/key-revoke` | `{id, key_id}` | 管理者。吊销该 Agent 的 key |
 
+- `min_similarity` 接受 `[0, 1)` 内的数字或 `null`。省略时保存为 `null`，表示关闭相似度过滤。越界返回 `invalid_input`。只修改下限时沿用现有向量索引。
 - `/agent/list` 的每项带 `builtin` 和 `profile`。内置 Agent 包括 `reviewer`（审核员）、`curator`（整理员）与对话助手。内置配置含 `provider_id, model, timeout_ms, context_window, max_output_tokens, prompt, rev, updated_at, updated_by`。模型未配置时 `provider_id, model, timeout_ms` 均为 null。提示词只读，空提示词使用默认值。外部 Agent 的 `profile` 为 `null`。
 
 ### 公告牌
@@ -199,7 +200,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 - `/memory/query` 接受 `q`、`spaces`、`project`、`project_only`、`kind`、`page`、`rows`、`sort`、`has_negative_feedback` 和 `needs_review`，均为可选。
 - 正式页的 `kind` 取 `rule`（置顶）、`knowledge`（知识）、`fragment`（碎片）。置顶是同一主题里最重要的页，记录 agent 遇到该主题时必须遵守的既定决定、偏好或约定。REST 和 MCP 的正式页查询与读取均返回已存储的 `kind`。REST `/memory/query` 和 MCP `query` 的 `kind` 筛选均接受这三个值。
 - `/memory/query` 返回 `{request_id, pinned, hits, total, browse?, degraded?}`。浏览时返回 `browse: true`，有搜索词时省略 `browse`。有搜索词且未指定 `kind` 时，按与普通结果相同的匹配方式、相关度门槛和排序，在 `pinned` 单独返回最多 3 条命中的置顶页。浏览、指定 `kind` 或没有置顶命中时，`pinned` 为空数组。其余命中（含超出 3 条的置顶页）留在 `hits`。两个数组的元素形状相同，含 `id, rev, title, kind, space, projects, tags, snippet, snippet_heading?, updated_at, has_negative_feedback, change, absorbed_count`。
-- 非空 `q` 走标题、标签关键词和分片向量两路。两路在筛选后各取前 50 页，按 RRF 合并。REST 的 `total` 是排除 `pinned` 中的页后，两路候选去重的数量，最多 100。空 `q` 浏览所有可见有效页，`total` 为完整计数。多字查询时，单码点查询词只参与标签的精确匹配。整个查询只有一个码点时，也匹配标题。
+- 非空 `q` 走标题、标签关键词和分片向量两路。两路在筛选后各取前 50 页，按 RRF 合并。向量查询可用且页已按当前模型索引时，只靠关键词命中的页须匹配至少两个不同的查询词。单词查询匹配该词即可。返回的 `hits` 可能少于 `rows`。REST 的 `total` 是通过匹配门槛并排除 `pinned` 中的页后，两路候选去重的数量，最多 100。空 `q` 浏览所有可见有效页，`total` 为完整计数。多字查询时，单码点查询词只参与标签的精确匹配。整个查询只有一个码点时，也匹配标题。
 - 向量命中可返回当前版本分片的 `snippet` 和 `snippet_heading`。旧向量参与排序时，摘要取当前正文开头。
 - embedding 未配置、超时或失败时，返回 `degraded: true` 并使用关键词结果。翻页途中降级可能造成跳过或重复。正常检索和浏览省略该字段。
 - 非空查询的 `q` 会发给 embedding 服务。草稿在审核找相关页时，标题加正文开头（合计约 800 个字符）也会发给 embedding 服务。
@@ -299,7 +300,7 @@ MCP 使用 Streamable HTTP `POST /mcp` 和 Bearer 鉴权，仅支持 `2026-07-28
 
 | 工具 | 参数与返回 |
 |---|---|
-| `query` | `{q?, spaces?, kind?, rows?}`，`rows` 默认 5，上限 50。返回 `{request_id, pinned, hits, browse?, degraded?}`。`browse` 和 `pinned` 的返回条件与 REST 相同。两个数组的元素形状相同，含 `id, rev, title, kind, space, projects, tags, snippet, snippet_heading?, updated_at` |
+| `query` | `{q?, spaces?, kind?, rows?}`，`rows` 默认 5，上限 50。返回 `{request_id, pinned, hits, browse?, degraded?}`，`hits` 可能少于 `rows`。`browse` 和 `pinned` 的返回条件与 REST 相同。两个数组的元素形状相同，含 `id, rev, title, kind, space, projects, tags, snippet, snippet_heading?, updated_at` |
 | `read` | `{id, offset?, rev?}`。续读时带首次读到的 `rev`。返回当前页正文、`tags`、分页信息、`origin`、可见的 `superseded_by` 和结果 `request_id` |
 | `submit` | 与 REST 草稿提交共用字段、校验、权限和回执 |
 | `intake_standard` | `{}`，返回 `{text}`，包含提交流程及当前入库标准 |

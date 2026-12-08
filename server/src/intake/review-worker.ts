@@ -86,7 +86,7 @@ type ReviewAttempt = {
 };
 
 async function assess(db: Database, principal: Principal, rights: Access, draft: Candidate,
-  env: NodeJS.ProcessEnv, signal: AbortSignal, attempt: ReviewAttempt): Promise<Assessment | ReviewFailure> {
+  signal: AbortSignal, attempt: ReviewAttempt): Promise<Assessment | ReviewFailure> {
   if (!rights.write_space_ids.includes(draft.space_id)) return rule('reject', 'submitter_lost_write');
   const group = draft.op === 'consolidate' ? await validateConsolidation(db, draft, rights.tenant_id) : undefined;
   // An invalid group is recorded by the locked decision path.
@@ -108,7 +108,7 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
   const ai = await loadReviewer(profile);
   if (ai.unavailable) return { error: ai.unavailable };
   attempt.promptVersion = ai.prompt_version;
-  const embedding = await loadEmbedding(db, principal.tenant_id, env);
+  const embedding = await loadEmbedding(db, principal.tenant_id);
   let related: Awaited<ReturnType<typeof relatedReviewPages>> = [];
   if (!group) {
     try {
@@ -504,7 +504,7 @@ export async function reviewBatch(db: Database, env: NodeJS.ProcessEnv, signal: 
           try {
             let assessment: Assessment | ReviewFailure;
             try {
-              assessment = await assess(db, principal, rights, draft, env, signal, attempt);
+              assessment = await assess(db, principal, rights, draft, signal, attempt);
             } catch (error) {
               if (signal.aborted || error instanceof BuiltinInterrupted) return false;
               if (!(error instanceof RunBudgetError)) throw error;

@@ -139,6 +139,87 @@ test('search separates up to three matching pinned pages and keeps remaining mat
   assert.deepEqual((await f.result('memory/query', {})).pinned, []);
 });
 
+test('multi-term search filters weak keyword hits and pinned results', async t => {
+  mockModels(t);
+  const f = await retrievalFixture(t);
+  const weakHit = await f.seed('Backup notes', { tags: ['backup'] });
+  const weakRule = await f.seed('Retention policy', { tags: ['retention'], kind: 'rule' });
+  const strongHit = await f.seed('Backup schedule', { tags: ['retention'] });
+  const strongRule = await f.seed('Retention requirements', { tags: ['backup'], kind: 'rule' });
+  for (const id of [weakHit, weakRule, strongHit, strongRule]) {
+    await f.chunks(id, embeddingVector(0, 1));
+  }
+  const config = await f.result('embedding/get', {});
+  await f.result('embedding/save', { ...config, min_similarity: 0.5 });
+
+  const { hits, pinned, total } = await f.result('memory/query', { q: 'backup retention' });
+  assert.deepEqual(hits.map((hit: { id: string }) => hit.id), [strongHit]);
+  assert.deepEqual(pinned.map((hit: { id: string }) => hit.id), [strongRule]);
+  assert.equal(total, 1);
+});
+
+test('single-term search keeps keyword-only matches', async t => {
+  mockModels(t);
+  const f = await retrievalFixture(t);
+  const id = await f.seed('Backup notes');
+  await f.chunks(id, embeddingVector(0, 1));
+  const config = await f.result('embedding/get', {});
+  await f.result('embedding/save', { ...config, min_similarity: 0.5 });
+
+  const { hits } = await f.mcp('query', { q: 'backup' });
+  assert.deepEqual(hits.map((hit: { id: string }) => hit.id), [id]);
+});
+
+test('a vector match above the floor can supplement a single keyword match', async t => {
+  mockModels(t);
+  const f = await retrievalFixture(t);
+  const above = await f.seed('Backup notes');
+  const below = await f.seed('Backup examples');
+  await f.chunks(above, embeddingVector(1));
+  await f.chunks(below, embeddingVector(0, 1));
+  const config = await f.result('embedding/get', {});
+  await f.result('embedding/save', { ...config, min_similarity: 0.5 });
+
+  const { hits } = await f.mcp('query', { q: 'backup retention' });
+  assert.deepEqual(hits.map((hit: { id: string }) => hit.id), [above]);
+});
+
+test('degraded search keeps a single keyword match in a multi-term query', async t => {
+  mockModels(t, () => new Response(null, { status: 503 }));
+  const f = await retrievalFixture(t);
+  const id = await f.seed('Backup notes');
+  await f.chunks(id, embeddingVector(0, 1));
+
+  const { hits, degraded } = await f.mcp('query', { q: 'backup retention' });
+  assert.equal(degraded, true);
+  assert.deepEqual(hits.map((hit: { id: string }) => hit.id), [id]);
+});
+
+test('embedding configuration persists the floor and applies it to vector-only matches', async t => {
+  mockModels(t);
+  const f = await retrievalFixture(t);
+  const id = await f.seed('Retention schedule');
+  await f.chunks(id, embeddingVector(0, 1));
+  const { provider_id, model, timeout_ms } = await f.result('embedding/get', {});
+  const config = { provider_id, model, timeout_ms };
+  const input = { q: 'backup' };
+  const before = await f.result('memory/query', input);
+  assert.deepEqual(before.hits.map((hit: { id: string }) => hit.id), [id]);
+
+  await f.result('embedding/save', { ...config, min_similarity: 0.5 });
+  assert.deepEqual(await f.result('embedding/get', {}), { ...config, min_similarity: 0.5 });
+  assert.deepEqual((await f.result('memory/query', input)).hits, []);
+
+  for (const min_similarity of [1, -0.1]) {
+    const response = await f.post('embedding/save', { ...config, min_similarity });
+    assert.equal(response.statusCode, 400, response.body);
+    assert.equal(response.json().details.reason, 'invalid_input');
+  }
+
+  await f.result('embedding/save', config);
+  assert.deepEqual(await f.result('embedding/get', {}), { ...config, min_similarity: null });
+});
+
 test('retrieval usefulness totals match the trend and exclude browsing and non-MCP feedback', async t => {
   const f = await retrievalFixture(t, { configureModels: false });
   const first = await f.seed('Backup procedures');

@@ -1,5 +1,6 @@
 // Grouped like server/src (docs/decisions/10-code-and-dependencies.md).
 export * from './access'
+export * from './ai'
 export * from './board'
 export * from './catalog'
 export * from './intake'

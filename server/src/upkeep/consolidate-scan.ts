@@ -152,7 +152,7 @@ export async function scanConsolidation(db: Database, env: NodeJS.ProcessEnv, no
           left join consolidate_scan scan on scan.tenant_id = t.id
           where t.id = $1 and (scan.last_scan_day is null or scan.last_scan_day < $2::date)`, [id, day]);
         if (!tenant) return false;
-        const { modelLabel } = await loadEmbedding(db, id, env);
+        const { modelLabel } = await loadEmbedding(db, id);
         if (!modelLabel) return false;
         const principalId = tenant.automation_user_id;
         const actor = { id: principalId, tenant_id: id, principal_type: 'user' as const, name: tenant.username };
