@@ -320,6 +320,9 @@ export default {
   'provider.testSucceeded': '测试成功',
   'provider.references': '引用',
   'provider.embedding': '向量模型',
+  'provider.minSimilarity': '相似度下限',
+  'provider.minSimilarityHelp':
+    '语义匹配低于此相似度的结果不返回。合适的值随向量模型而异，留空表示不过滤；可参考检索中被标为有用和无关的结果各自的相似度。',
   'provider.timeout': '超时（毫秒）',
   'provider.test': '测试',
   'provider.reindex': '保存后会重新计算现有页面的向量索引。',

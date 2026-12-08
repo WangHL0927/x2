@@ -36,7 +36,7 @@ test('MCP quality feedback merges before claim and remains separate afterwards',
   mockModels(t, () => toolReply('submit_correction', {
     title: 'Corrected detail', body: 'The corrected claim', tags: ['correction'], reason: 'Feedback provides the correction'
   }));
-  await executeTask(f.db, claimed, {}, signal());
+  await executeTask(f.db, claimed, signal());
   const { draft } = await f.taskItem(claimed.id);
   const { evidence } = await f.result('draft/get', { id: draft.id });
   assert.deepEqual(evidence.filter(({ locator }: { locator: string }) => locator.startsWith('feedback:'))
@@ -124,7 +124,7 @@ test('daily scans use corroborated tag evidence once and defer evidence for a ru
   assert.deepEqual(firstTasks.map(({ page_id }) => page_id).sort(), [locked, removal, failed, working].sort());
   assert.equal(firstTasks.find(({ page_id }) => page_id === locked)?.id, queued.id);
   assert.equal(firstTasks.find(({ page_id }) => page_id === working)?.state, 'running');
-  await executeTask(f.db, claimed, {}, signal());
+  await executeTask(f.db, claimed, signal());
   await runTaskBatch(f.db, {}, signal(), beforeScan);
   const lockedPage = await f.result('page/get', { id: locked });
   assert.deepEqual([lockedPage.tags, lockedPage.tags_locked], [['keep', 'hydraulics'], true]);
@@ -254,13 +254,13 @@ test('expired leases fence late draft and tag writes, including after attempts r
     return writeConsolidation();
   });
   const old = (await claimTask(f.db))!.task;
-  const staleResult = executeTask(f.db, old, {}, signal());
+  const staleResult = executeTask(f.db, old, signal());
   await entered.promise;
   try {
     await f.db.query("update task set lease_until = now() - interval '5 seconds' where id = $1", [queued.id]);
     const next = (await claimTask(f.db))!.task;
     assert.equal(next.generation, old.generation + 1);
-    await executeTask(f.db, next, {}, signal());
+    await executeTask(f.db, next, signal());
   } finally {
     release.resolve();
     await staleResult;
@@ -273,7 +273,7 @@ test('expired leases fence late draft and tag writes, including after attempts r
   const page = await f.seed('Tag refresh target', { tags: ['initial'] });
   const pending = await f.createTask({ kind: 'refresh_tags', page_ids: [page] });
   const attempt = (await claimTask(f.db))!.task;
-  const oldRefresh = executeTask(f.db, attempt, {}, signal());
+  const oldRefresh = executeTask(f.db, attempt, signal());
   let newRefresh: Promise<void> | undefined;
   try {
     await Promise.race([staleTagger.promise, oldRefresh.then(() => assert.fail('Old task did not reach the model'))]);
@@ -285,7 +285,7 @@ test('expired leases fence late draft and tag writes, including after attempts r
     assert.deepEqual(reclaimed.page_revs, attempt.page_revs);
     assert.ok(reclaimed.generation > attempt.generation);
     retrying = true;
-    newRefresh = executeTask(f.db, reclaimed, {}, signal());
+    newRefresh = executeTask(f.db, reclaimed, signal());
     await Promise.race([currentTagger.promise, newRefresh.then(() => assert.fail('Retried task did not reach the model'))]);
 
     releaseStaleTagger.resolve();

@@ -134,7 +134,7 @@ if (import.meta.main) {
     stops.push(jobs.every('index', { enabled: env.INDEX_WORKER_ENABLED !== 'false',
       intervalMs: indexInterval }, async signal => {
       try {
-        const { error, retryAfterSeconds } = await runIndexBatch(db, env, signal);
+        const { error, retryAfterSeconds } = await runIndexBatch(db, signal);
         if (retryAfterSeconds === null) indexFailures = 0;
         if (error === 'embedding_not_configured') return { skipped: error };
         return { error: error ?? undefined, nextDelayMs: retryAfterSeconds === null ? undefined

@@ -19,12 +19,12 @@ type PendingPage = Pick<Page, 'id' | 'kind' | 'space_id' | 'rev' | 'title' | 'bo
 type Chunk = ChunkText & { ordinal: number; vector?: number[] };
 type IndexPage = PendingPage & { chunks: Chunk[]; rejected?: string; skipped?: boolean };
 
-export async function runIndexBatch(db: Database, env = process.env, signal = new AbortController().signal) {
+export async function runIndexBatch(db: Database, signal = new AbortController().signal) {
   const key = "hashtextextended(current_schema() || ':page_index', 0)";
   const startedAt = new Date();
   const assigned = await db.query<{ tenant_id: string }>('select tenant_id from embedding_config');
   const configurations = new Map((await Promise.all(assigned.map(async ({ tenant_id }) => {
-    const embedding = await loadEmbedding(db, tenant_id, env);
+    const embedding = await loadEmbedding(db, tenant_id);
     const { modelLabel } = embedding;
     return modelLabel ? [[tenant_id, { embedding, modelLabel }] as const] : [];
   }))).flat());

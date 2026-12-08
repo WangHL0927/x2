@@ -24,10 +24,12 @@ export const connectionInput = z.object({
 const providerInput = connectionInput.extend({ name: text(255).trim().min(1) });
 export const modelConfigInput = z.object({ provider_id: uuid, model: text(255).trim().min(1), timeout_ms: rev });
 export type ModelConfig = z.infer<typeof modelConfigInput>;
+const embeddingConfigInput = modelConfigInput.extend({ min_similarity: z.number().gte(0).lt(1).nullable().default(null) });
+type EmbeddingConfig = z.infer<typeof embeddingConfigInput>;
 export type ModelTarget = { db: Database; actor: { tenant_id: string } };
 
 const providerFields = 'id, name, base_url, api_key_hint, created_at, updated_at';
-const embeddingFields = 'provider_id, model, timeout_ms';
+const embeddingFields = 'provider_id, model, timeout_ms, min_similarity';
 type Provider = { id: string; name: string; base_url: string; api_key_hint: string; created_at: Date; updated_at: Date };
 
 export function apiKeyRequired() {
@@ -66,7 +68,8 @@ function modelKeyHint(apiKey: string) {
   return chars.length > 4 ? chars.slice(-4).join('') : '';
 }
 
-type CacheEntry = { expires: number; settings: Promise<ModelSettings | null> };
+type EmbeddingModelSettings = ModelSettings & { minSimilarity: number };
+type CacheEntry = { expires: number; settings: Promise<EmbeddingModelSettings | null> };
 const cache = new WeakMap<Database, Map<string, CacheEntry>>();
 
 function invalidateModelSettings(db: Database, tenantId: string) {
@@ -101,11 +104,13 @@ export async function builtinProfile(db: Database, tenantId: string, name: Built
 async function readModelSettings(db: Database, tenantId: string) {
   const key = getModelSecretKey();
   if (!key) return null;
-  const row = await db.one<ModelRow>(`
-    select p.id, p.base_url, p.api_key_ciphertext, p.name, c.model, c.timeout_ms
+  const row = await db.one<ModelRow & Pick<EmbeddingConfig, 'min_similarity'>>(`
+    select p.id, p.base_url, p.api_key_ciphertext, p.name, c.model, c.timeout_ms, c.min_similarity
     from embedding_config c join model_provider p on (p.tenant_id, p.id) = (c.tenant_id, c.provider_id)
     where c.tenant_id = $1`, [tenantId]);
-  return row && modelSettings(row, key);
+  if (!row) return null;
+  const settings = modelSettings(row, key);
+  return settings && { ...settings, minSimilarity: row.min_similarity ?? 0 };
 }
 
 export function loadModelSettings(db: Database, tenantId: string) {
@@ -197,17 +202,17 @@ export async function providerConnection({ db, actor }: ModelTarget, id: string,
 }
 
 export async function getEmbeddingConfig({ db, actor }: ModelTarget) {
-  return db.one<ModelConfig>(`select ${embeddingFields} from embedding_config where tenant_id = $1`, [actor.tenant_id]);
+  return db.one<EmbeddingConfig>(`select ${embeddingFields} from embedding_config where tenant_id = $1`, [actor.tenant_id]);
 }
 
 export async function saveEmbeddingConfig({ db, actor }: ModelTarget, raw: unknown) {
-  const { provider_id, model, timeout_ms } = parse(modelConfigInput, raw);
+  const { provider_id, model, timeout_ms, min_similarity } = parse(embeddingConfigInput, raw);
   try {
-    const row = await db.one<ModelConfig>(`insert into embedding_config (tenant_id, provider_id, model, timeout_ms)
-      values ($1, $2, $3, $4)
+    const row = await db.one<EmbeddingConfig>(`insert into embedding_config (tenant_id, provider_id, model, timeout_ms, min_similarity)
+      values ($1, $2, $3, $4, $5)
       on conflict (tenant_id) do update set provider_id = excluded.provider_id,
-        model = excluded.model, timeout_ms = excluded.timeout_ms
-      returning ${embeddingFields}`, [actor.tenant_id, provider_id, model, timeout_ms]);
+        model = excluded.model, timeout_ms = excluded.timeout_ms, min_similarity = excluded.min_similarity
+      returning ${embeddingFields}`, [actor.tenant_id, provider_id, model, timeout_ms, min_similarity]);
     invalidateModelSettings(db, actor.tenant_id);
     return row!;
   } catch (error) {

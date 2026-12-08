@@ -40,10 +40,9 @@ export function embeddingModelLabel(model: string, normalizedBaseURL: string) {
   return `${model}@${embeddingDimensions}#${endpoint}`;
 }
 
-export function embeddingSettings(settings: ModelSettings | null, env = process.env) {
+export function embeddingSettings(settings: (ModelSettings & { minSimilarity?: number }) | null) {
   const modelLabel = settings && embeddingModelLabel(settings.model, settings.baseURL);
   const client = settings && modelClient(settings.baseURL, settings.apiKey, settings.timeout);
-  const minSimilarity = Number(env.RETRIEVAL_MIN_SIMILARITY ?? 0);
 
   async function embed(input: string[], signal?: AbortSignal, track?: (call: ModelUsage) => void | Promise<void>,
     budget?: RunBudget, keep = 0) {
@@ -105,11 +104,11 @@ export function embeddingSettings(settings: ModelSettings | null, env = process.
     });
   }
 
-  return { modelLabel, configured: client !== null, minSimilarity: Number.isFinite(minSimilarity) ? minSimilarity : 0, embed };
+  return { modelLabel, configured: client !== null, minSimilarity: settings?.minSimilarity ?? 0, embed };
 }
 
-export async function loadEmbedding(db: Database, tenantId: string, env = process.env) {
-  return embeddingSettings(await loadModelSettings(db, tenantId), env);
+export async function loadEmbedding(db: Database, tenantId: string) {
+  return embeddingSettings(await loadModelSettings(db, tenantId));
 }
 
 export type Embedding = ReturnType<typeof embeddingSettings>;

@@ -125,13 +125,15 @@ async function searchMatches(db: Database, spaceIds: string[],
       from page p where ${visible}
     ),
     keyword as (
-      select p.id, row_number() over (order by matches.score desc, p.updated_at desc, p.id) as rank
+      select p.id, matches.term_count, row_number() over (order by matches.score desc, p.updated_at desc, p.id) as rank
       from eligible p cross join lateral (
-        select sum((case when term = any(p.tags) then 3 else 0 end)
-          + (case when (char_length(term) >= 2 or term = $12) and position(term in p.title_key) > 0
-            then 1 else 0 end)) as score
-        from unnest($2::text[]) as term
-      ) matches where matches.score > 0
+        select sum(score) as score, count(*) as term_count from (
+          select (case when term = any(p.tags) then 3 else 0 end)
+            + (case when (char_length(term) >= 2 or term = $12) and position(term in p.title_key) > 0
+              then 1 else 0 end) as score
+          from unnest($2::text[]) as term
+        ) scores where score > 0
+      ) matches where matches.term_count > 0
       order by rank limit 50
     ),
     vector as (
@@ -148,13 +150,17 @@ async function searchMatches(db: Database, spaceIds: string[],
     matched as (
       select id, coalesce(1::float8 / (60 + k.rank), 0) + coalesce(1::float8 / (60 + v.rank), 0) as score,
         array_remove(array[case when k.rank is not null then 'keyword' end,
-          case when v.rank is not null then 'vector' end], null) as matched_by, v.ordinal, v.similarity
+          case when v.rank is not null then 'vector' end], null) as matched_by, v.ordinal, v.similarity, k.term_count
       from keyword k full join vector v using (id)
     ),
     candidates as (
       select e.id, e.in_project, e.updated_at, m.score, coalesce(m.matched_by, '{}'::text[]) as matched_by,
         m.ordinal, m.similarity
-      from eligible e left join matched m on m.id = e.id where $11 or m.id is not null
+      from eligible e left join matched m on m.id = e.id
+      where $11 or (m.id is not null ${related ? '' : `and (
+        m.similarity is not null or $3::public.vector is null or e.embedding_model is distinct from $9
+          or m.term_count >= least(2, cardinality($2::text[]))
+      )`})
     )
     select tally.total, p.id, p.rev, p.space_id, p.title, p.body, p.tags,
       p.kind, p.updated_at, batch.matched_by, batch.similarity, c.text as chunk_text, c.heading_path as chunk_heading,

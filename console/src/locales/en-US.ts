@@ -330,6 +330,9 @@ export default {
   'provider.testSucceeded': 'Test succeeded',
   'provider.references': 'References',
   'provider.embedding': 'Embedding model',
+  'provider.minSimilarity': 'Minimum similarity',
+  'provider.minSimilarityHelp':
+    'Semantic matches below this similarity are excluded. The right value depends on the embedding model. Leave blank to disable this filter. Compare the similarity scores of results marked useful or irrelevant to find a suitable value.',
   'provider.timeout': 'Timeout (ms)',
   'provider.test': 'Test',
   'provider.reindex': 'Saving will rebuild the vector index for existing pages.',

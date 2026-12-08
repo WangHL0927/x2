@@ -3,10 +3,15 @@ import { useIntl } from '@umijs/max'
 import { Alert, App, Button, Flex, Form, Input, InputNumber, Select } from 'antd'
 import { useState } from 'react'
 import { post } from '@/api/client'
-import type { ModelConfig, ModelTestResult, Provider } from '@/api/models'
+import type { ModelTestResult, Provider } from '@/api/models'
+import type { EmbeddingConfig, ModelConfig } from '@/api/types'
 import { formatRequestError } from '@/labels'
 
-type FormConfig = ModelConfig & { context_window?: number; max_output_tokens?: number }
+type FormConfig = ModelConfig & {
+  min_similarity?: EmbeddingConfig['min_similarity']
+  context_window?: number
+  max_output_tokens?: number
+}
 
 type Props = {
   agentId?: string
@@ -30,7 +35,14 @@ const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
 
   async function run(
     action: 'save' | 'test',
-    { provider_id, model, timeout_ms, context_window, max_output_tokens }: FormConfig
+    {
+      provider_id,
+      model,
+      timeout_ms,
+      context_window,
+      max_output_tokens,
+      min_similarity
+    }: FormConfig
   ) {
     setBusy(action)
     try {
@@ -50,7 +62,7 @@ const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
             context_window,
             max_output_tokens
           })
-        else await post('/embedding/save', body)
+        else await post('/embedding/save', { ...body, min_similarity: min_similarity ?? null })
         void message.success(formatMessage({ id: 'common.saved' }))
         await Promise.all(
           [agentId ? 'agents' : 'embedding-config', 'status'].map((key) =>
@@ -102,6 +114,15 @@ const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
         >
           <InputNumber min={1} max={2_147_483_647} precision={0} disabled={Boolean(busy)} />
         </Form.Item>
+        {!agentId && (
+          <Form.Item
+            name="min_similarity"
+            label={formatMessage({ id: 'provider.minSimilarity' })}
+            tooltip={formatMessage({ id: 'provider.minSimilarityHelp' })}
+          >
+            <InputNumber min={0} max={0.99} step={0.01} disabled={Boolean(busy)} />
+          </Form.Item>
+        )}
         {agentId && (
           <>
             <Form.Item

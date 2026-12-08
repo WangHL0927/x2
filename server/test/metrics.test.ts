@@ -63,10 +63,10 @@ test('event writes immediately accumulate tokens and distinct recalls and roll b
   let usage: Record<string, number> = { total_tokens: 9, prompt_cache_hit_tokens: 0 };
   mockModels(t, call => ({ ...embeddingResponse(call.input!), usage }));
   const first = await f.seed('Metered vectors', { body: 'Vector content' });
-  assert.equal((await runIndexBatch(f.db, {})).processed, 1);
+  assert.equal((await runIndexBatch(f.db)).processed, 1);
   usage = {};
   await f.seed('Unmetered vectors', { body: 'Vector content' });
-  assert.equal((await runIndexBatch(f.db, {})).processed, 1);
+  assert.equal((await runIndexBatch(f.db)).processed, 1);
 
   const modelMetrics = () => f.db.query("select name, value from metric_biz where name like 'model_%' order by name");
   assert.deepEqual(await modelMetrics(), [
@@ -99,7 +99,7 @@ test('event writes immediately accumulate tokens and distinct recalls and roll b
   usage = { total_tokens: 7, completion_tokens: 3 };
   await f.db.query(`alter table metric_biz add constraint reject_output
     check (name <> 'model_output_tokens') not valid`);
-  assert.equal((await runIndexBatch(f.db, {})).processed, 1);
+  assert.equal((await runIndexBatch(f.db)).processed, 1);
   assert.equal((await f.result('page/get', { id: ignored })).id, ignored);
   assert.deepEqual(await modelMetrics(), [
     { name: 'model_cached_input_tokens', value: 0 }, { name: 'model_input_tokens', value: 9 },
@@ -137,14 +137,14 @@ test('供应商改名后模型调用次数和 token 用量合并到新名', asyn
   } }));
   for (let i = 0; i < 2; i++) {
     await f.seed(`Before rename ${i}`);
-    await runIndexBatch(f.db, {});
+    await runIndexBatch(f.db);
   }
   const name = 'Renamed provider';
   await f.result('provider/save', { id: provider.id, base_url: provider.base_url, name });
   tokens = 7;
   for (let i = 0; i < 3; i++) {
     await f.seed(`After rename ${i}`);
-    await runIndexBatch(f.db, {});
+    await runIndexBatch(f.db);
   }
 
   type Counts = { succeeded: number | null; input_tokens: number | null;
@@ -223,7 +223,7 @@ test('status health counts only old pages without recent recalls', async t => {
 test('three failed rounds make a worker unhealthy', async t => {
   const f = await retrievalFixture(t);
   const signal = new AbortController().signal;
-  assert.equal((await runIndexBatch(f.db, {}, signal)).processed, 0);
+  assert.equal((await runIndexBatch(f.db, signal)).processed, 0);
   assert.deepEqual(await f.db.query('select * from log_job'), []);
 
   t.mock.timers.enable({ apis: ['setTimeout'] });
