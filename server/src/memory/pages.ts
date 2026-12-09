@@ -16,7 +16,7 @@ import { enqueueTask } from '../tasks/index.ts';
 import { textKey } from '../shared/index.ts';
 import { events } from '../shared/index.ts';
 import { feedbackBatchInput, feedbackItemInput, feedbackRequestIdPattern, memoryQueryInput, queryInput, readInput } from './inputs.ts';
-import { hasNegativeFeedback, needsReview, qualityTypes } from '../shared/index.ts';
+import { hasNegativeFeedback, needsReview, qualityTypes, queryWhitespace } from '../shared/index.ts';
 
 const jieba = Jieba.withDict(dict);
 
@@ -302,10 +302,13 @@ export async function read(ctx: Context, raw: unknown) {
   const result = { ...current, ...(superseded_by && { superseded_by }), request_id: ctx.request_id,
     ...readBody(current.body, input.offset, internal ? ctx.readLimit?.() : readLimit) };
   if (!http) return result;
-  const stats = await db.query<{ type: string; count: number }>(`
-    select type, count(*)::int as count from feedback where page_id = $1 and rev = $2 group by type`,
+  const stats = await db.query<{ type: string; count: number; noted: number }>(`
+    select type, count(*)::int as count,
+      (count(*) filter (where type in ${qualityTypes} and btrim(note, ${queryWhitespace}) <> ''))::int as noted
+    from feedback where page_id = $1 and rev = $2 group by type`,
   [page.id, page.rev]);
-  return { ...result, feedback: Object.fromEntries(stats.map(({ type, count }) => [type, count])) };
+  return { ...result, feedback: Object.fromEntries(stats.map(({ type, count }) => [type, count])),
+    noted_quality_feedback: stats.reduce((sum, { noted }) => sum + noted, 0) };
 }
 
 export async function relatedPages({ db, actor }: Context, raw: unknown) {

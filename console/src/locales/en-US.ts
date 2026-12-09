@@ -20,6 +20,7 @@ export default {
   'task.done': 'Done',
   'task.dismissed': 'Dismissed',
   'task.retry': 'Retry',
+  'task.draftCount': '{count} drafts generated',
   'task.dismiss': 'Dismiss',
   'task.dismissConfirm': 'Dismiss this task?',
   'task.kind': 'Type',
@@ -33,6 +34,10 @@ export default {
   'task.open': 'View task',
   'task.choose': 'Select {title}',
   'task.instruction': 'Revision instructions',
+  'task.feedbackNoted':
+    'Feedback on this page: {list}. Leave the instructions empty to revise from the feedback notes.',
+  'task.feedbackWithoutNote':
+    'Feedback on this page: {list}. None of it has a note, so describe what to change.',
   'task.leaseExpired': 'Task lease expired',
   'task.principalUnauthorized':
     'The task principal no longer has read and write access to this space',
@@ -412,6 +417,7 @@ export default {
   'memory.title': 'Title',
   'draft.content': 'Content',
   'draft.needsAttention': 'Needs attention',
+  'draft.reviewError': 'Review error',
   'draft.admittedFilter': 'Approved',
   'draft.submitter': 'Submitter',
   'draft.submittedAt': 'Submitted at',
@@ -446,7 +452,9 @@ export default {
   'draft.viewAll': 'View all',
   'draft.requeue': 'Send to AI review',
   'draft.requeueSkipped': 'The draft no longer needs human review',
-  'draft.retryCount': 'Failed model calls',
+  'draft.retryCount': 'Review failures',
+  'draft.judgmentFailures': 'Failures counted toward rejection {count}/{limit}',
+  'draft.nextReviewAt': 'Eligible for review again at {time}',
   'draft.modelReviewRejected': 'Model review failed (rejected)',
   'draft.aiFailed': 'The model failed three times in a row. The draft was rejected.',
   'draft.authorFilter': 'Filter by submitter',

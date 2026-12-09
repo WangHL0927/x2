@@ -1,6 +1,6 @@
 import { MessageChannel } from 'node:worker_threads'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { AppContext } from '@umijs/renderer-react/dist/appContext'
 import { createClientRoutes } from '@umijs/renderer-react/dist/routes'
 import { App, ConfigProvider } from 'antd'
@@ -188,6 +188,7 @@ const page: Page = {
   tags: [],
   tags_locked: false,
   feedback: {},
+  noted_quality_feedback: 0,
   recalls_30d: 0,
   updated_at: at,
   next_offset: null
@@ -207,6 +208,9 @@ const draft: Draft = {
   target_title: null,
   base_rev: null,
   review_attempts: 0,
+  review_retry_at: null,
+  review_judgment_failures: 0,
+  review_judgment_limit: 3,
   review_error: null,
   proposed: { title: 'fixture-draft-title', kind: 'knowledge', body: 'fixture-draft-body' },
   created_at: at,
@@ -219,6 +223,7 @@ const draftSummary: DraftSummary = {
   id,
   op: draft.op,
   state: draft.state,
+  review_error: draft.review_error,
   title: 'fixture-draft-row',
   created_at: at,
   decided_at: null,
@@ -237,6 +242,7 @@ const task: Task = {
   pages: [{ id, title: 'fixture-task-page' }],
   input: {},
   attempts: 1,
+  draft_count: 0,
   can_dismiss: false,
   can_retry: false,
   result: { tags: ['fixture-tag'] },
@@ -438,6 +444,46 @@ it.each(paths)('renders the real page for %s with its fixture', async (path) => 
   await pageContent[path]()
   expect(screen.queryByRole('button', { name: messages['exception.home'] })).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('shows only drafts needing attention in the default draft view', async () => {
+  const errored: DraftSummary = {
+    ...draftSummary,
+    id: 'errored-draft',
+    state: 'pending',
+    title: 'Draft with failed review',
+    review_error: 'ai_http_error'
+  }
+  const regular: DraftSummary = {
+    ...errored,
+    id: 'regular-draft',
+    title: 'Ordinary pending draft',
+    review_error: null
+  }
+  const request = vi.fn(async (path: string, init: RequestInit) => {
+    if (path !== '/v1/draft/list') return fixtureResponse(path, init)
+    const { filters } = JSON.parse(String(init.body))
+    const items = [draftSummary, errored, regular].filter(
+      (item) =>
+        (!filters.state || filters.state.includes(item.state)) &&
+        (!filters.attention ||
+          item.state === 'queued_human' ||
+          (item.state === 'pending' && item.review_error !== null))
+    )
+    return envelope({ items, total: items.length })
+  })
+  vi.stubGlobal('fetch', request)
+  setSession(user)
+  renderRoutes('/drafts')
+
+  const erroredRow = await screen.findByRole('row', { name: /Draft with failed review/ })
+  expect(within(erroredRow).getByText(messages['draft.reviewError'])).toBeTruthy()
+  expect(screen.getByRole('link', { name: draftSummary.title ?? '' })).toBeTruthy()
+  expect(screen.queryByRole('link', { name: regular.title ?? '' })).toBeNull()
+  const listRequest = request.mock.calls.find(([path]) => path === '/v1/draft/list')?.[1]
+  const { filters, sort } = JSON.parse(String(listRequest?.body))
+  expect(filters).toEqual({ attention: true })
+  expect(sort).toBe('created_at')
 })
 
 it('redirects the root URL to memory and preserves its query', async () => {

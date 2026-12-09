@@ -5,7 +5,7 @@ import { runReviewBatch } from '../src/intake/review-worker.ts';
 import { executeTask, runTaskBatch } from '../src/upkeep/task-worker.ts';
 import { claimTask } from '../src/tasks/tasks.ts';
 import { embeddingVector } from './fixtures.ts';
-import { mockModels, retrievalFixture, toolReply, verdict } from './retrieval-fixtures.ts';
+import { mockModels, retrievalFixture, toolMessage, toolReply, verdict } from './retrieval-fixtures.ts';
 
 const signal = () => new AbortController().signal;
 const beforeScan = new Date('2026-11-20T00:00:00Z');
@@ -73,6 +73,38 @@ test('a stale feedback correction ends after a conflict rejection without anothe
   assert.deepEqual(await runs(), firstRun);
   assert.deepEqual(await f.db.query("select state, page_revs from task where kind = 'correct' and page_ids = array[$1::uuid]",
     [page]), [{ state: 'done', page_revs: [1] }]);
+});
+
+test('人工单页整理不写指令时按当前版本带说明的负面反馈整理', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const page = await f.seed('Feedback target', { body: 'The original claim' });
+  const plain = await f.seed('Feedback without note', { body: 'Nothing explained' });
+  await f.mcp('feedback', { items: [
+    { page_id: page, rev: 1, type: 'stale', note: 'The claim is outdated' },
+    { page_id: plain, rev: 1, type: 'wrong' }
+  ] });
+  const noted = async (id: string) => (await f.result('page/get', { id })).noted_quality_feedback;
+  assert.deepEqual([await noted(page), await noted(plain)], [1, 0]);
+  assert.deepEqual((await f.result('page/get', { id: plain })).feedback, { wrong: 1 });
+  let correcting = false;
+  mockModels(t, () => correcting
+    ? toolReply('submit_correction', { body: 'The updated claim', tags: ['correction'], reason: 'Follows the feedback' })
+    : toolReply('submit_correction', { no_change: true, reason: 'Not now' }));
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+
+  const missing = await f.post('task/create', { kind: 'correct', page_ids: [plain] });
+  assert.equal(missing.statusCode, 400);
+  assert.deepEqual([missing.json().details.reason, missing.json().details.fields], ['invalid_input', [{ field: 'instruction', reason: 'required' }]]);
+
+  correcting = true;
+  const created = await f.createTask({ kind: 'correct', page_ids: [page] });
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  const { draft } = await f.taskItem(created.id);
+  const { evidence } = await f.result('draft/get', { id: draft.id });
+  const [feedback] = await f.db.query<{ id: string }>('select id from feedback where page_id = $1', [page]);
+  assert.deepEqual(evidence.map(({ locator }: { locator: string }) => locator).filter((l: string) => l.startsWith('feedback:')),
+    [`feedback:${feedback.id}`]);
 });
 
 test('daily scans use corroborated tag evidence once and defer evidence for a running refresh', async t => {
@@ -404,8 +436,9 @@ test('整理任务', async t => {
       }
       if (moving && context?.target === moving.a) {
         await f.db.query('update page set rev = rev + 1 where id = $1', [moving.b]);
+        return verdict({ outcome: 'reject' });
       }
-      return verdict({ outcome: 'reject' });
+      return verdict({ outcome: 'reject', reason: 'conflict' });
     });
     async function group(label: string) {
       const a = await f.seed(label + ' target', { body: 'The longest original' });
@@ -417,7 +450,12 @@ test('整理任务', async t => {
     }
     const overturned = await group('Overrule');
     await runReviewBatch(f.db, {});
-    assert.equal((await f.result('draft/get', { id: overturned.draft })).state, 'rejected');
+    const rejected = await f.result('draft/get', { id: overturned.draft });
+    assert.deepEqual([rejected.state, rejected.decision.reason], ['rejected', 'conflict']);
+    const cooled = await f.db.one<{ state: string; cooldown_until: Date | null }>(
+      'select state, cooldown_until from task where id = $1', [overturned.taskId]);
+    assert.equal(cooled?.state, 'done');
+    assert.ok(cooled?.cooldown_until);
     assert.equal((await f.result('task/summary', {})).rejected, 1);
     await f.db.query('update page set rev = rev + 1 where id = $1', [overturned.a]);
     const overrule = await f.post('draft/overrule', { id: overturned.draft, reason: 'Human overruled' });
@@ -440,6 +478,14 @@ test('整理任务', async t => {
     const approval = await f.result('draft/approve', { id: direct.draft, reason: 'Human approved' });
     assert.equal(approval.state, 'rejected');
     assert.equal(approval.decision.reason, 'conflict');
+
+    await runTaskBatch(f.db, {}, signal(), beforeScan);
+    await f.db.query(`
+      insert into draft (op, space_id, principal_type, principal_id, source_type, state, task_id)
+      values ('create', $1, 'user', $2, 'tool_verified', 'rejected', $3)`,
+    [f.destination, f.user.id, overturned.taskId]);
+    const { items: [retried] } = await f.result('task/list', { id: overturned.taskId }, f.readerKey);
+    assert.equal(retried.draft_count, 2);
   }
 });
 
@@ -585,8 +631,10 @@ test('cooldown is versioned and blocks system enqueue, with a manual override', 
   const finished = (await f.result('task/list', { state: 'done' })).items[0];
   assert.equal(finished.id, original.id);
   assert.deepEqual(finished.result, { no_change: true, reason: 'Independent subjects' });
-  const cooldown = (await f.db.one<{ cooldown_until: Date }>('select cooldown_until from task where id = $1', [finished.id]))!.cooldown_until;
-  assert.ok(cooldown.getTime() >= Date.now() + 6 * 86_400_000 && cooldown.getTime() <= Date.now() + 7 * 86_400_000);
+  const expired = await f.db.query(`
+    update task set cooldown_until = now() - interval '1 day'
+    where id = $1 and cooldown_until is not null returning id`, [finished.id]);
+  assert.deepEqual(expired, [{ id: finished.id }]);
   const scan = (date: string) => scanConsolidation(f.db, {}, new Date(date),
     async () => assert.fail('Unexpected scan failure'), signal());
   await scan('2026-11-20T19:00:00Z');
@@ -599,6 +647,39 @@ test('cooldown is versioned and blocks system enqueue, with a manual override', 
   assert.equal((await f.result('task/list', { state: 'queued' })).total, 1);
 });
 
+test('a technical review rejection clears the marker and the next scan queues the same group', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const a = await f.seed('First similar pin', { kind: 'rule', body: 'Longer original body' });
+  const b = await f.seed('Second similar pin', { kind: 'rule', body: 'Short' });
+  for (const id of [a, b]) await f.chunks(id, embeddingVector(1));
+  mockModels(t, ({ context, messages }) => context?.stage === 'consolidate'
+    ? messages?.at(-1)?.role === 'user' ? writeConsolidation() : consolidation
+    : Response.json({ choices: [{ message: toolMessage('submit_verdict', '{') }] }));
+  const scan = (date: string) => scanConsolidation(f.db, {}, new Date(date),
+    async () => assert.fail('Unexpected scan failure'), signal());
+
+  await scan('2026-11-20T19:00:00Z');
+  const { items: [original] } = await f.result('task/list', { state: 'queued' });
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  const { draft } = await f.taskItem(original.id);
+  await f.db.query("update task set cooldown_until = now() - interval '1 day' where id = $1", [original.id]);
+  await runReviewBatch(f.db, {});
+  for (let retry = 0; retry < 2; retry++) {
+    await f.db.query('update draft set review_retry_at = now() where id = $1', [draft.id]);
+    await runReviewBatch(f.db, {});
+  }
+
+  const rejected = await f.result('draft/get', { id: draft.id });
+  assert.deepEqual([rejected.state, rejected.decision.reason], ['rejected', 'ai_failed']);
+  assert.deepEqual(await f.db.one('select state, cooldown_until from task where id = $1', [original.id]),
+    { state: 'done', cooldown_until: null });
+  await scan('2026-11-21T19:00:00Z');
+  const { items, total } = await f.result('task/list', { state: 'queued', kind: 'consolidate' });
+  assert.equal(total, 1);
+  assert.notEqual(items[0].id, original.id);
+  assert.deepEqual(items[0].pages, original.pages);
+});
 
 test('unused is restricted to scan drafts and rechecks recalls at publication', async t => {
   const f = await retrievalFixture(t);
@@ -666,4 +747,26 @@ test('revoked review context hides the original reason in audit, tasks and curat
   await runTaskBatch(f.db, {}, signal(), beforeScan);
   assert.deepEqual([audit?.fields.reason, task.draft.reason, previousRejection],
     Array(3).fill('review_context_not_visible'));
+});
+
+test('合并整理拿不准或收录但有冲突时直接驳回并冷却，不等人工', async t => {
+  const f = await retrievalFixture(t);
+  const verdicts = [() => verdict({ outcome: 'uncertain' }), (page: string) => verdict({ conflicts_with: [page] })];
+  let current = verdict();
+  mockModels(t, ({ context, messages }) => context?.stage === 'consolidate'
+    ? messages?.at(-1)?.role === 'user' ? writeConsolidation() : consolidation
+    : current);
+  for (const [index, next] of verdicts.entries()) {
+    const a = await f.seed(`Group ${index} target`, { body: 'The longest original' });
+    const b = await f.seed(`Group ${index} absorbed`, { body: 'Short' });
+    current = next(b);
+    const task = await f.createTask({ kind: 'consolidate', page_ids: [a, b] });
+    await runTaskBatch(f.db, {}, signal(), beforeScan);
+    await runReviewBatch(f.db, {});
+    const { draft } = await f.taskItem(task.id);
+    assert.equal((await f.result('draft/get', { id: draft.id })).state, 'rejected');
+    const { state, cooling } = (await f.db.one<{ state: string; cooling: boolean }>(
+      'select state, cooldown_until > now() as cooling from task where id = $1', [task.id]))!;
+    assert.deepEqual([state, cooling], ['done', true]);
+  }
 });

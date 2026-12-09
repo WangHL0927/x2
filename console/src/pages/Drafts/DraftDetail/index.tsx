@@ -260,6 +260,8 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
                 page_id: null,
                 decided_at: null,
                 review_attempts: 0,
+                review_judgment_failures: 0,
+                review_retry_at: null,
                 review_error: null
               }
           )
@@ -367,18 +369,39 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
       key: 'operation',
       label: formatMessage({ id: 'draft.operation' }),
       children: ops[draft.op]
-    }
-  ]
-  const details = [
+    },
     ...(draft.review_attempts > 0
       ? [
           {
             key: 'review-attempts',
             label: formatMessage({ id: 'draft.retryCount' }),
-            children: draft.review_attempts
+            children: (
+              <Flex vertical>
+                {draft.review_attempts}
+                {draft.state === 'pending' && (
+                  <Typography.Text type="secondary">
+                    {formatMessage(
+                      { id: 'draft.judgmentFailures' },
+                      { count: draft.review_judgment_failures, limit: draft.review_judgment_limit }
+                    )}
+                    {draft.review_retry_at && (
+                      <>
+                        {' · '}
+                        {formatMessage(
+                          { id: 'draft.nextReviewAt' },
+                          { time: datetime(draft.review_retry_at) }
+                        )}
+                      </>
+                    )}
+                  </Typography.Text>
+                )}
+              </Flex>
+            )
           }
         ]
-      : []),
+      : [])
+  ]
+  const details = [
     ...(draft.op === 'delete' && draft.proposed.reason
       ? [
           {
@@ -624,7 +647,11 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
               query={replay}
               runs={replay.data ? replayRuns(replay.data) : []}
               showDecision={Boolean(
-                decision && (decision.reviewer_type !== 'ai' || draft.op === 'delete')
+                decision &&
+                  (decision.reviewer_type !== 'ai' ||
+                    draft.op === 'delete' ||
+                    decision.duplicate_of ||
+                    decision.conflicts_with?.length)
               )}
               fallback={decisionCard}
               retryAt={draft.review_retry_at}

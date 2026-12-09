@@ -53,6 +53,7 @@ const pageAt = (rev: number, status: string) => ({
   tags: [],
   tags_locked: false,
   feedback: {},
+  noted_quality_feedback: 0,
   updated_at: '2026-11-19T10:00:00Z',
   next_offset: null
 })

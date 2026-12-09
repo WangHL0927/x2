@@ -162,6 +162,11 @@ const Tasks: React.FC = () => {
         return (
           <Flex gap="small" wrap="wrap" align="center">
             {item.draft ? <Link to={`/drafts/${item.draft.id}`}>{tag}</Link> : tag}
+            {item.draft_count > 1 && (
+              <Typography.Text type="secondary">
+                {formatMessage({ id: 'task.draftCount' }, { count: item.draft_count })}
+              </Typography.Text>
+            )}
             {taskActions(item)}
           </Flex>
         )
@@ -209,7 +214,7 @@ const Tasks: React.FC = () => {
   ]
 
   function taskActions(item: Task) {
-    if (item.state !== 'failed') return null
+    if (!item.can_retry && !item.can_dismiss) return null
     if (!spaces.data?.some((space) => space.space === item.space && space.access === 'write')) {
       return null
     }

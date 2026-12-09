@@ -17,7 +17,7 @@ import type { StatusInput } from './inputs.ts';
 import { usageSection, workerSeries } from './job-series.ts';
 import { addDays, bucketWidth, dayString, observed, periods, statusRange } from './status-range.ts';
 import type { Period, Range } from './status-range.ts';
-import { draftOpen, feedbackAttribution, indexFailed, mcpSearchQuery, needsReview, qualityTypes, readyTasks, taskOpen } from '../shared/index.ts';
+import { draftAttention, draftOpen, feedbackAttribution, indexFailed, mcpSearchQuery, needsReview, qualityTypes, readyTasks, taskOpen } from '../shared/index.ts';
 
 const utcDay = (date: Date) => new Date(dayString(date) + 'T00:00:00Z');
 const zeroHitLimit = 100;
@@ -27,7 +27,7 @@ const ratio = (numerator: number, denominator: number) => denominator ? numerato
 
 type Scope = { now: Date; accessSince: Date; taskLaunchDay: string };
 type DraftCounts = {
-  pending: number; processing: number; queued_human: number; oldest_wait_minutes: number | null;
+  pending: number; processing: number; queued_human: number; attention: number; oldest_wait_minutes: number | null;
 };
 type StatusCounts = DraftCounts & {
   failed_tasks: number; ready_tasks: number; configuration_pauses: number;
@@ -46,9 +46,10 @@ async function statusCounts(db: Database, rights: Access, now: Date) {
     with counts as (
       select count(*) filter (where ${draftOpen})::int as pending, count(*) filter (where state = 'pending')::int as processing,
         count(*) filter (where state = 'queued_human')::int as queued_human,
+        count(*) filter (where ${draftAttention})::int as attention,
         count(*) filter (where state = 'pending' and review_error = any($3::text[]))::int as configuration_pauses,
         floor(extract(epoch from ($4::timestamptz - min(created_at) filter (where ${draftOpen}))) / 60)::int as oldest_wait_minutes
-      from draft where space_id = any($1::uuid[]) and ${draftOpen}
+      from draft d where space_id = any($1::uuid[]) and ${draftOpen}
     )
     select counts.*,
       (select count(*)::int from task where space_id = any($1::uuid[]) and state = 'failed') as failed_tasks,
@@ -323,10 +324,10 @@ async function retrievalSection(db: Database, rights: Access, actor: Actor, scop
 
 async function draftsSection(db: Database, rights: Access, range: Range, show: Period[], base: DraftCounts) {
   const rows = await draftSeries(db, rights, range);
-  const { pending, processing, queued_human, oldest_wait_minutes } = base;
+  const { pending, processing, queued_human, attention, oldest_wait_minutes } = base;
   const rowsByTime = byTime(rows);
   return {
-    counts: { pending, processing, queued_human, oldest_wait_minutes },
+    counts: { pending, processing, queued_human, attention, oldest_wait_minutes },
     bucket: range.bucket, series: show.map(period => {
       const row = rowsByTime.get(period.t);
       const covered = observed(period, range);

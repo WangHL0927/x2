@@ -18,7 +18,8 @@ import {
   Select,
   Skeleton,
   Tag,
-  Tooltip
+  Tooltip,
+  Typography
 } from 'antd'
 import { useState } from 'react'
 import { conversationByDraft } from '@/api/agent'
@@ -181,6 +182,11 @@ const PageContent: React.FC<Props> = ({ id }) => {
     return <Exception status="404" />
   }
   const negativeFeedback = qualityTypes.some((type) => (page?.feedback[type] ?? 0) > 0)
+  const notedFeedback = (page?.noted_quality_feedback ?? 0) > 0
+  const feedbackSummary = qualityTypes
+    .filter((type) => (page?.feedback[type] ?? 0) > 0)
+    .map((type) => `${feedbackLabels[type]} ×${page?.feedback[type]}`)
+    .join(' · ')
   const evidence = page?.evidence_snippet ?? undefined
   const origin =
     page &&
@@ -306,11 +312,11 @@ const PageContent: React.FC<Props> = ({ id }) => {
         width={dialogWidth.wide}
         title={formatMessage({ id: 'page.organize' })}
         okText={formatMessage({ id: 'page.organize' })}
-        okButtonProps={{ disabled: !instruction.trim() }}
+        okButtonProps={{ disabled: !instruction.trim() && !notedFeedback }}
         confirmLoading={task.isPending}
         onOk={() =>
           task.mutate(
-            { kind: 'correct', page_ids: [id], instruction: instruction.trim() },
+            { kind: 'correct', page_ids: [id], instruction: instruction.trim() || undefined },
             { onSuccess: () => setCorrectOpen(false) }
           )
         }
@@ -322,6 +328,14 @@ const PageContent: React.FC<Props> = ({ id }) => {
         }}
       >
         <Flex vertical gap="small">
+          {negativeFeedback && (
+            <Typography.Text type="secondary">
+              {formatMessage(
+                { id: notedFeedback ? 'task.feedbackNoted' : 'task.feedbackWithoutNote' },
+                { list: feedbackSummary }
+              )}
+            </Typography.Text>
+          )}
           <Input.TextArea
             aria-label={formatMessage({ id: 'task.instruction' })}
             placeholder={formatMessage({ id: 'task.instruction' })}

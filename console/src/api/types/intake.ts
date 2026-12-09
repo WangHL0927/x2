@@ -40,7 +40,9 @@ export type Draft = {
   target_title: string | null
   base_rev: number | null
   review_attempts: number
-  review_retry_at?: string | null
+  review_retry_at: string | null
+  review_judgment_failures: number
+  review_judgment_limit: number
   review_error: string | null
   proposed: Partial<Omit<Content, 'kind'> & { kind: Exclude<Kind, 'fragment'> }> & {
     reason?: string
@@ -56,7 +58,7 @@ export type Draft = {
 
 export type DraftSummary = Pick<
   Draft,
-  'id' | 'op' | 'state' | 'created_at' | 'decided_at' | 'submitter' | 'channel'
+  'id' | 'op' | 'state' | 'created_at' | 'decided_at' | 'submitter' | 'channel' | 'review_error'
 > & {
   title: string | null
   proposed: { kind: NonNullable<Draft['proposed']['kind']> | null }

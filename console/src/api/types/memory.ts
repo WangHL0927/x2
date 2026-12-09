@@ -48,6 +48,7 @@ export type Page = Content &
     origin: Origin
     evidence_snippet?: string | null
     feedback: Partial<Record<QualityFeedbackType, number>>
+    noted_quality_feedback: number
     next_offset: number | null
   }
 

@@ -10,7 +10,7 @@ import { idInput, listPagination, parse, uuid } from '../shared/index.ts';
 import type { Kind } from '../shared/index.ts';
 import type { Database } from '../shared/index.ts';
 import type { Context } from '../access/index.ts';
-import { bodyTask, draftOpen, expiredTaskRun, openDraftPages, readyTasks, taskOpen } from '../shared/index.ts';
+import { bodyTask, draftOpen, expiredTaskRun, openDraftPages, qualityTypes, queryWhitespace, readyTasks, taskOpen } from '../shared/index.ts';
 
 const taskKind = z.enum(['consolidate', 'correct', 'refresh_tags']);
 const taskState = z.enum(['queued', 'running', 'done', 'failed', 'dismissed']);
@@ -183,7 +183,7 @@ export async function enqueueTask(client: PoolClient, options: Enqueue): Promise
   const dedup = kind + ':' + pageIds.join(',');
   if (!requester && !options.input?.feedback_ids?.length) {
     const { rows: [latest] } = await client.query<{ cooling: boolean }>(`
-      select coalesce(cooldown_until > now(), false) and page_revs = $4::int[] as cooling
+      select cooldown_until is not null and page_revs = $4::int[] as cooling
       from task where tenant_id = $1 and space_id = $2 and dedup_key = $3
       order by created_at desc, id desc limit 1`, [tenantId, first.space_id, dedup, revs]);
     if (latest?.cooling) return null;
@@ -305,9 +305,9 @@ export async function requeueTask(client: PoolClient, taskId: string, revs?: num
       ))`, [taskId, revs ?? null]);
 }
 
-export async function setDraftTaskCooldown(client: PoolClient, taskId: string) {
+export async function setDraftTaskCooldown(client: PoolClient, taskId: string, cooldown: boolean) {
   await client.query(`
-    update task set cooldown_until = now() + interval '7 days' where id = $1`, [taskId]);
+    update task set cooldown_until = case when $2 then now() + interval '7 days' end where id = $1`, [taskId, cooldown]);
 }
 
 const createInput = z.object({
@@ -322,6 +322,7 @@ const listInput = listPagination.extend({
 const taskDisplay = (readable: '$1' | '$2') => `select t.id, t.kind, t.state, ${spaceName} as space, t.attempts,
   c.id as conversation_id,
   t.result,
+  (select count(*)::int from draft d where d.task_id = t.id and d.space_id = t.space_id) as draft_count,
   (t.state in ('queued', 'failed') or
     (t.state = 'running' and coalesce(t.lease_until <= clock_timestamp(), false))) as can_dismiss,
   t.state in ('failed', 'dismissed') as can_retry,
@@ -375,15 +376,28 @@ export async function createTask({ db, actor }: Context, raw: unknown) {
     throw new ApiError('invalid_input', 'Only correction tasks accept an instruction',
       [{ field: 'instruction', reason: 'unsupported' }]);
   }
-  if (input.kind === 'correct' && input.instruction === undefined) {
-    throw new ApiError('invalid_input', 'Correction tasks require an instruction',
-      [{ field: 'instruction', reason: 'required' }]);
-  }
   return db.tx(async client => {
     const rights = await access(client, actor);
+    let taskInput: TaskInput = { instruction: input.instruction };
+    if (input.kind === 'correct' && input.instruction === undefined) {
+      // Without an instruction, correct from the quality feedback on the page's current revision.
+      const { rows: [page] } = await client.query<{ feedback_ids: string[] }>(`
+        select array(
+          select f.id::text from feedback f where f.page_id = p.id and f.rev = p.rev
+            and f.type in ${qualityTypes} and btrim(f.note, ${queryWhitespace}) <> ''
+          order by f.created_at desc, f.id desc limit ${correctionFeedbackLimit}
+        ) as feedback_ids
+        from page p where p.id = $1 and p.space_id = any($2::uuid[])`,
+      [input.page_ids[0], rights.read_space_ids]);
+      if (page && !page.feedback_ids.length) {
+        throw new ApiError('invalid_input', 'Correction tasks require an instruction or page feedback',
+          [{ field: 'instruction', reason: 'required' }]);
+      }
+      taskInput = { feedback_ids: page?.feedback_ids ?? [] };
+    }
     const id = await enqueueTask(client, {
       tenantId: actor.tenant_id, kind: input.kind, pageIds: input.page_ids,
-      input: { instruction: input.instruction }, requester: rights, principalId: actor.id
+      input: taskInput, requester: rights, principalId: actor.id
     });
     return taskItem(client, id!, rights);
   });

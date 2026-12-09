@@ -10,6 +10,7 @@ export const draftListInput = listPagination.extend({
   sort: z.enum(['created_at', 'decided_at']).default('created_at'),
   filters: z.object({
     state: z.union([draftState, z.array(draftState).min(1).max(draftState.options.length)]).optional(),
+    attention: z.boolean().optional(),
     kind: filterValues(kind).optional(),
     q: text(512).trim().min(1).optional(),
     submitter: z.array(z.templateLiteral([z.enum(['agent:', 'user:']), uuid]).transform(value => value.toLowerCase()))

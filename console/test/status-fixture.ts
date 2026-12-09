@@ -11,6 +11,7 @@ export function draftStatusFixture(): Status<'drafts'> {
           pending: 0,
           processing: 0,
           queued_human: 0,
+          attention: 0,
           oldest_wait_minutes: null
         },
         series: [

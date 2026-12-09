@@ -13,5 +13,5 @@ export type { Kind, ProposedKind } from './inputs.ts';
 export { modelTags, normalizeTags, tagLimit, textKey } from './keys.ts';
 export { productName } from './product.ts';
 export { done, emptyResult } from './http.ts';
-export { bodyTask, draftOpen, expiredTaskRun, hasNegativeFeedback, indexFailed, needsReview, openDraftPages, qualityTypes, readyTasks, taskOpen, visibleReviewContext } from './sql.ts';
+export { bodyTask, draftAttention, draftOpen, expiredTaskRun, hasNegativeFeedback, indexFailed, needsReview, openDraftPages, qualityTypes, readyTasks, taskOpen, visibleReviewContext } from './sql.ts';
 export { feedbackAttribution, mcpSearchQuery, queryWhitespace, searchQuery } from './sql.ts';

@@ -36,13 +36,13 @@ const DraftStats: React.FC<{ drafts: StatusSections['drafts'] }> = ({ drafts }) 
             children: value(drafts.counts.pending)
           },
           {
-            key: 'queued',
-            label: formatMessage({ id: 'draft.queued_human' }),
+            key: 'attention',
+            label: formatMessage({ id: 'draft.needsAttention' }),
             children:
-              drafts.counts.queued_human > 0 ? (
-                <Link to="/drafts?state=queued_human">{value(drafts.counts.queued_human)}</Link>
+              drafts.counts.attention > 0 ? (
+                <Link to="/drafts">{value(drafts.counts.attention)}</Link>
               ) : (
-                value(drafts.counts.queued_human)
+                value(drafts.counts.attention)
               )
           },
           {

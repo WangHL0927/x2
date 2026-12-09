@@ -3,6 +3,7 @@
 
 // Draft
 export const draftOpen = "state in ('pending', 'queued_human')";
+export const draftAttention = "(d.state = 'queued_human' or (d.state = 'pending' and d.review_error is not null))";
 export const openDraftPages = `array[d.target_page_id] || array(
   select (item->>'page_id')::uuid from jsonb_array_elements(coalesce(d.absorbed, '[]'::jsonb)) item
 )`;

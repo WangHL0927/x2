@@ -30,7 +30,7 @@ type AiRevision = {
 };
 
 export type Assessment = {
-  action: 'approve' | 'reject' | 'queue' | 'merge';
+  action: 'approve' | 'reject' | 'merge';
   reviewer_type: 'rule' | 'ai' | 'human';
   reason: string;
   prompt_version?: string;
@@ -95,8 +95,9 @@ export function reviewAssessment(verdict: ReviewVerdict, allowed: ReadonlySet<st
     return { error: 'ai_invalid_references', model, prompt_version };
   }
   const clear = !details.conflicts_with.length && !details.duplicate_of;
-  const queue = consolidate && (outcome !== 'reject' && (outcome !== 'approve' || !clear));
-  const action = queue ? 'queue' : clear && merging ? 'merge'
+  // A consolidation publishes only on a clear approval; anything else is rejected without human review.
+  const action = consolidate ? (clear && outcome === 'approve' ? 'approve' : 'reject')
+    : clear && merging ? 'merge'
     : clear && (outcome === 'approve' || outcome === 'revise') ? 'approve' : 'reject';
   return { reviewer_type: 'ai', model, prompt_version, ...details, action, model_outcome: outcome,
     ...(action === 'approve' && outcome !== 'revise' && tags && { tags, tag_model: model }),
