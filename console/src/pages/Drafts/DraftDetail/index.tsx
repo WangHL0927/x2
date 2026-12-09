@@ -624,7 +624,11 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
               query={replay}
               runs={replay.data ? replayRuns(replay.data) : []}
               showDecision={Boolean(
-                decision && (decision.reviewer_type !== 'ai' || draft.op === 'delete')
+                decision &&
+                  (decision.reviewer_type !== 'ai' ||
+                    draft.op === 'delete' ||
+                    decision.duplicate_of ||
+                    decision.conflicts_with?.length)
               )}
               fallback={decisionCard}
               retryAt={draft.review_retry_at}

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 变更
+
+- 合并整理草稿不再转为待人工：审核员拿不准、或通过时标出重复或冲突，一律驳回，任务进入冷却。已在待人工的草稿不受影响，可在 console 处理或送回重审。[入库与审核](docs/decisions/03-intake-and-review.md)
+- console 草稿详情在 AI 裁决带冲突或重复时显示裁决卡片，列出冲突页与重复页。
+- 人工发起单页修正时 `instruction` 可省略，省略时按该页当前版本带说明的质量反馈修正；`/page/get` 新增 `noted_quality_feedback`。console 整理弹窗列出该页的反馈类型，有带说明的反馈时指令可留空。[任务队列](docs/03-api.md#任务队列)
+
 ## [0.4.0] - 2026-12-09
 
 从 0.3.0 升级：按[部署说明](deploy/README.md#升级)或 [Docker 升级](deploy/docker/README.md#5-升级)升级服务，会执行迁移 `0004_rerank_config.sql`、`0005_drop_rerank_config.sql`、`0006_embedding_min_similarity.sql`。设置过 `RETRIEVAL_MIN_SIMILARITY` 的部署，升级后须在 console 的向量配置里重新填写相似度下限。客户端无需重装。

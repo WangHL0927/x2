@@ -90,7 +90,7 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
   if (!rights.write_space_ids.includes(draft.space_id)) return rule('reject', 'submitter_lost_write');
   const group = draft.op === 'consolidate' ? await validateConsolidation(db, draft, rights.tenant_id) : undefined;
   // An invalid group is recorded by the locked decision path.
-  if (draft.op === 'consolidate' && !group) return rule('queue', 'conflict');
+  if (draft.op === 'consolidate' && !group) return rule('reject', 'conflict');
   if (draft.op !== 'create' && !group) {
     if (draft.target?.status === 'archived' && draft.op === 'update') {
       return rule('reject', 'target_not_active');
@@ -296,7 +296,7 @@ function publishAssessment(db: Database, principal: Principal, id: string, attem
     if ('error' in assessment) {
       if (!runBudgetFailure.has(assessment.error) && current.op === 'consolidate'
           && !await validateConsolidation(tx, current, principal.tenant_id, true)) {
-        await decideDraft(tx, currentRights, current, rule('queue', 'conflict'),
+        await decideDraft(tx, currentRights, current, rule('reject', 'conflict'),
           await builtinPrincipal(tx, principal.tenant_id, 'reviewer'), 'review');
       } else {
         recordedFailure = assessment.error;

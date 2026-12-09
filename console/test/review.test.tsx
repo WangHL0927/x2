@@ -171,3 +171,90 @@ it('shows the server rejection in replay with the model approval as a suggestion
   expect(screen.getByText('Coverage is incomplete')).toBeTruthy()
   expect(screen.getByText('模型建议：收录')).toBeTruthy()
 })
+
+it('shows the conflicting page when an AI approval is rejected for a conflict', async () => {
+  const time = '2026-12-03T00:00:00Z'
+  const step = { conversation_id: 'review', run_id: 'run', created_at: time }
+  const draft: Draft = {
+    id: '3',
+    space: 'user:alice',
+    projects: ['x2'],
+    op: 'update',
+    state: 'rejected',
+    evidence: [],
+    submitter: { type: 'agent', id: '1', name: 'fixture-owner' },
+    channel: 'mcp',
+    can_review: false,
+    target_page_id: 'target',
+    page_id: null,
+    review_attempts: 1,
+    review_error: null,
+    target_title: 'Target page',
+    base_rev: 1,
+    proposed: { body: 'Updated body' },
+    created_at: time,
+    decided_at: time,
+    decision: {
+      reviewer: null,
+      reviewer_type: 'ai',
+      reason: 'Model approved',
+      model_outcome: 'approve',
+      duplicate_of: null,
+      conflicts_with: ['other']
+    },
+    followup_draft: null,
+    page_titles: { other: 'Conflicting page' }
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string) => {
+      if (path === '/v1/auth/me') return envelope({ id: 'personal-id', username: '自己' })
+      if (path === '/v1/draft/get') return envelope(draft)
+      if (path === '/v1/conversation/by-draft') return envelope({ id: 'review' })
+      if (path !== '/v1/conversation/agent-get') throw new Error(path)
+      return envelope({
+        id: 'review',
+        agent_name: 'reviewer',
+        draft_id: draft.id,
+        title: 'Update review',
+        files: [],
+        runs: [
+          {
+            id: 'run',
+            attempt: 1,
+            status: 'succeeded',
+            error: null,
+            started_at: time,
+            finished_at: time,
+            decision: { state: 'rejected', reason: 'Model approved' }
+          }
+        ],
+        messages: [
+          {
+            ...step,
+            id: 'model',
+            seq: 1,
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                id: 'verdict',
+                name: 'submit_verdict',
+                arguments: JSON.stringify({
+                  outcome: 'approve',
+                  reason: 'Model approved',
+                  conflicts_with: ['other']
+                })
+              }
+            ]
+          },
+          { ...step, id: 'tool', seq: 2, role: 'tool', tool_call_id: 'verdict', content: '{}' }
+        ]
+      })
+    })
+  )
+  mount('/drafts/3')
+  fireEvent.click(await screen.findByRole('tab', { name: messages['page.reviewProcess'] }))
+  expect(await screen.findByText(messages['draft.conflictsWith'])).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Conflicting page' })).toBeTruthy()
+})

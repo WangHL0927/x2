@@ -33,6 +33,10 @@ export default {
   'task.open': 'View task',
   'task.choose': 'Select {title}',
   'task.instruction': 'Revision instructions',
+  'task.feedbackNoted':
+    'Feedback on this page: {list}. Leave the instructions empty to revise from the feedback notes.',
+  'task.feedbackWithoutNote':
+    'Feedback on this page: {list}. None of it has a note, so describe what to change.',
   'task.leaseExpired': 'Task lease expired',
   'task.principalUnauthorized':
     'The task principal no longer has read and write access to this space',

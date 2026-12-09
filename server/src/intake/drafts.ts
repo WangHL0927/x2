@@ -350,8 +350,8 @@ export async function decideDraft(client: PoolClient, rights: Access, draft: Dra
   const revision = approve ? note.revision : undefined;
   const attribution = { principal_type: reviewer.type, principal_id: reviewer.id, channel };
 
-  let outcome: Draft['state'] = action === 'queue' ? 'queued_human' : approve ? 'approved' : 'rejected';
-  let event: string = action === 'queue' ? 'queue_human' : action;
+  let outcome: Draft['state'] = approve ? 'approved' : 'rejected';
+  let event: string = action;
   let result: Applied | undefined;
 
   const group = draft.op === 'consolidate'

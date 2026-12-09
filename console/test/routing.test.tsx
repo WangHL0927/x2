@@ -188,6 +188,7 @@ const page: Page = {
   tags: [],
   tags_locked: false,
   feedback: {},
+  noted_quality_feedback: 0,
   recalls_30d: 0,
   updated_at: at,
   next_offset: null

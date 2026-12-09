@@ -33,6 +33,8 @@ export default {
   'task.open': '查看任务',
   'task.choose': '选择《{title}》',
   'task.instruction': '修改指令',
+  'task.feedbackNoted': '这一页收到的反馈：{list}。指令可留空，留空则按带说明的反馈整理。',
+  'task.feedbackWithoutNote': '这一页收到的反馈：{list}。这些反馈都没写说明，请写明要改什么。',
   'task.leaseExpired': '任务租约已用尽',
   'task.principalUnauthorized': '执行主体已无权读写该空间',
   'task.stale': '页面版本已变化',

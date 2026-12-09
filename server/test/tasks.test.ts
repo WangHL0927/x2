@@ -75,6 +75,38 @@ test('a stale feedback correction ends after a conflict rejection without anothe
     [page]), [{ state: 'done', page_revs: [1] }]);
 });
 
+test('人工单页整理不写指令时按当前版本带说明的负面反馈整理', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const page = await f.seed('Feedback target', { body: 'The original claim' });
+  const plain = await f.seed('Feedback without note', { body: 'Nothing explained' });
+  await f.mcp('feedback', { items: [
+    { page_id: page, rev: 1, type: 'stale', note: 'The claim is outdated' },
+    { page_id: plain, rev: 1, type: 'wrong' }
+  ] });
+  const noted = async (id: string) => (await f.result('page/get', { id })).noted_quality_feedback;
+  assert.deepEqual([await noted(page), await noted(plain)], [1, 0]);
+  assert.deepEqual((await f.result('page/get', { id: plain })).feedback, { wrong: 1 });
+  let correcting = false;
+  mockModels(t, () => correcting
+    ? toolReply('submit_correction', { body: 'The updated claim', tags: ['correction'], reason: 'Follows the feedback' })
+    : toolReply('submit_correction', { no_change: true, reason: 'Not now' }));
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+
+  const missing = await f.post('task/create', { kind: 'correct', page_ids: [plain] });
+  assert.equal(missing.statusCode, 400);
+  assert.deepEqual([missing.json().details.reason, missing.json().details.fields], ['invalid_input', [{ field: 'instruction', reason: 'required' }]]);
+
+  correcting = true;
+  const created = await f.createTask({ kind: 'correct', page_ids: [page] });
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  const { draft } = await f.taskItem(created.id);
+  const { evidence } = await f.result('draft/get', { id: draft.id });
+  const [feedback] = await f.db.query<{ id: string }>('select id from feedback where page_id = $1', [page]);
+  assert.deepEqual(evidence.map(({ locator }: { locator: string }) => locator).filter((l: string) => l.startsWith('feedback:')),
+    [`feedback:${feedback.id}`]);
+});
+
 test('daily scans use corroborated tag evidence once and defer evidence for a running refresh', async t => {
   const f = await retrievalFixture(t);
   await configure(f);
@@ -666,4 +698,26 @@ test('revoked review context hides the original reason in audit, tasks and curat
   await runTaskBatch(f.db, {}, signal(), beforeScan);
   assert.deepEqual([audit?.fields.reason, task.draft.reason, previousRejection],
     Array(3).fill('review_context_not_visible'));
+});
+
+test('合并整理拿不准或收录但有冲突时直接驳回并冷却，不等人工', async t => {
+  const f = await retrievalFixture(t);
+  const verdicts = [() => verdict({ outcome: 'uncertain' }), (page: string) => verdict({ conflicts_with: [page] })];
+  let current = verdict();
+  mockModels(t, ({ context, messages }) => context?.stage === 'consolidate'
+    ? messages?.at(-1)?.role === 'user' ? writeConsolidation() : consolidation
+    : current);
+  for (const [index, next] of verdicts.entries()) {
+    const a = await f.seed(`Group ${index} target`, { body: 'The longest original' });
+    const b = await f.seed(`Group ${index} absorbed`, { body: 'Short' });
+    current = next(b);
+    const task = await f.createTask({ kind: 'consolidate', page_ids: [a, b] });
+    await runTaskBatch(f.db, {}, signal(), beforeScan);
+    await runReviewBatch(f.db, {});
+    const { draft } = await f.taskItem(task.id);
+    assert.equal((await f.result('draft/get', { id: draft.id })).state, 'rejected');
+    const { state, cooling } = (await f.db.one<{ state: string; cooling: boolean }>(
+      'select state, cooldown_until > now() as cooling from task where id = $1', [task.id]))!;
+    assert.deepEqual([state, cooling], ['done', true]);
+  }
 });

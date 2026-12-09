@@ -10,7 +10,7 @@ import { idInput, listPagination, parse, uuid } from '../shared/index.ts';
 import type { Kind } from '../shared/index.ts';
 import type { Database } from '../shared/index.ts';
 import type { Context } from '../access/index.ts';
-import { bodyTask, draftOpen, expiredTaskRun, openDraftPages, readyTasks, taskOpen } from '../shared/index.ts';
+import { bodyTask, draftOpen, expiredTaskRun, openDraftPages, qualityTypes, queryWhitespace, readyTasks, taskOpen } from '../shared/index.ts';
 
 const taskKind = z.enum(['consolidate', 'correct', 'refresh_tags']);
 const taskState = z.enum(['queued', 'running', 'done', 'failed', 'dismissed']);
@@ -375,15 +375,28 @@ export async function createTask({ db, actor }: Context, raw: unknown) {
     throw new ApiError('invalid_input', 'Only correction tasks accept an instruction',
       [{ field: 'instruction', reason: 'unsupported' }]);
   }
-  if (input.kind === 'correct' && input.instruction === undefined) {
-    throw new ApiError('invalid_input', 'Correction tasks require an instruction',
-      [{ field: 'instruction', reason: 'required' }]);
-  }
   return db.tx(async client => {
     const rights = await access(client, actor);
+    let taskInput: TaskInput = { instruction: input.instruction };
+    if (input.kind === 'correct' && input.instruction === undefined) {
+      // Without an instruction, correct from the quality feedback on the page's current revision.
+      const { rows: [page] } = await client.query<{ feedback_ids: string[] }>(`
+        select array(
+          select f.id::text from feedback f where f.page_id = p.id and f.rev = p.rev
+            and f.type in ${qualityTypes} and btrim(f.note, ${queryWhitespace}) <> ''
+          order by f.created_at desc, f.id desc limit ${correctionFeedbackLimit}
+        ) as feedback_ids
+        from page p where p.id = $1 and p.space_id = any($2::uuid[])`,
+      [input.page_ids[0], rights.read_space_ids]);
+      if (page && !page.feedback_ids.length) {
+        throw new ApiError('invalid_input', 'Correction tasks require an instruction or page feedback',
+          [{ field: 'instruction', reason: 'required' }]);
+      }
+      taskInput = { feedback_ids: page?.feedback_ids ?? [] };
+    }
     const id = await enqueueTask(client, {
       tenantId: actor.tenant_id, kind: input.kind, pageIds: input.page_ids,
-      input: { instruction: input.instruction }, requester: rights, principalId: actor.id
+      input: taskInput, requester: rights, principalId: actor.id
     });
     return taskItem(client, id!, rights);
   });
