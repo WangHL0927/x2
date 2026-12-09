@@ -12,6 +12,7 @@ export type Task = {
   pages: { id: string; title: string }[]
   input: { instruction?: string }
   attempts: number
+  draft_count: number
   can_dismiss: boolean
   can_retry: boolean
   result: { no_change: true; reason: string } | { error: string } | { tags: string[] } | null

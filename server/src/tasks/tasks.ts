@@ -183,7 +183,7 @@ export async function enqueueTask(client: PoolClient, options: Enqueue): Promise
   const dedup = kind + ':' + pageIds.join(',');
   if (!requester && !options.input?.feedback_ids?.length) {
     const { rows: [latest] } = await client.query<{ cooling: boolean }>(`
-      select coalesce(cooldown_until > now(), false) and page_revs = $4::int[] as cooling
+      select cooldown_until is not null and page_revs = $4::int[] as cooling
       from task where tenant_id = $1 and space_id = $2 and dedup_key = $3
       order by created_at desc, id desc limit 1`, [tenantId, first.space_id, dedup, revs]);
     if (latest?.cooling) return null;
@@ -305,9 +305,9 @@ export async function requeueTask(client: PoolClient, taskId: string, revs?: num
       ))`, [taskId, revs ?? null]);
 }
 
-export async function setDraftTaskCooldown(client: PoolClient, taskId: string) {
+export async function setDraftTaskCooldown(client: PoolClient, taskId: string, cooldown: boolean) {
   await client.query(`
-    update task set cooldown_until = now() + interval '7 days' where id = $1`, [taskId]);
+    update task set cooldown_until = case when $2 then now() + interval '7 days' end where id = $1`, [taskId, cooldown]);
 }
 
 const createInput = z.object({
@@ -322,6 +322,7 @@ const listInput = listPagination.extend({
 const taskDisplay = (readable: '$1' | '$2') => `select t.id, t.kind, t.state, ${spaceName} as space, t.attempts,
   c.id as conversation_id,
   t.result,
+  (select count(*)::int from draft d where d.task_id = t.id and d.space_id = t.space_id) as draft_count,
   (t.state in ('queued', 'failed') or
     (t.state = 'running' and coalesce(t.lease_until <= clock_timestamp(), false))) as can_dismiss,
   t.state in ('failed', 'dismissed') as can_retry,

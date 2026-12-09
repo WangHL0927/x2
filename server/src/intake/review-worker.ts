@@ -4,7 +4,7 @@ import type { Access, Actor, Principal } from '../access/index.ts';
 import type { Database } from '../shared/index.ts';
 import { lockReviewWrites } from '../shared/index.ts';
 import { validateConsolidation } from './consolidation.ts';
-import { decideDraft, decisionFields, isGenerated } from './drafts.ts';
+import { decideDraft, decisionFields, isGenerated, reviewJudgmentLimit } from './drafts.ts';
 import type { Draft } from './drafts.ts';
 import type { Assessment } from '../ai/index.ts';
 import { jobs } from '../shared/index.ts';
@@ -36,10 +36,9 @@ type Candidate = Draft & {
 
 const judgmentFailure = new Set<ReviewError>(['ai_invalid_json', 'ai_invalid_response', 'ai_invalid_references']);
 const runBudgetFailure = new Set<ReviewError>(runBudgetReasons);
-// 判断失败与容量、额度、依据过期都不转人工：退避重试，满 attemptLimit 次后驳回（见 docs/decisions/07-builtin-agents.md）。
+// 判断失败与容量、额度、依据过期都不转人工：退避重试，满 reviewJudgmentLimit 次后驳回（见 docs/decisions/07-builtin-agents.md）。
 const rejectAfterRetries = new Set<ReviewError>([...judgmentFailure, ...runBudgetFailure,
   'context_budget', 'ai_context_exceeded', 'ai_output_truncated', 'delete_coverage_stale']);
-const attemptLimit = 3;
 const initialBackoffSeconds = 30;
 const maxBackoffSeconds = 3600;
 const eligibleForReview = `d.state = 'pending' and (d.review_retry_at is null or d.review_retry_at <= now())`;
@@ -247,14 +246,12 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
   } };
 }
 
-type RetryDraft = Draft & { review_judgment_failures: number };
-
-// 审核失败都不转人工：判断、容量、额度、依据过期类累计满 attemptLimit 次驳回；
+// 审核失败都不转人工：判断、容量、额度、依据过期类累计满 reviewJudgmentLimit 次驳回；
 // 配置错误与临时错误不算判断，留在 pending 按封顶的指数退避一直重试。
-async function recordReviewFailure(tx: PoolClient, draft: RetryDraft, failure: ReviewFailure) {
+async function recordReviewFailure(tx: PoolClient, draft: Draft, failure: ReviewFailure) {
   const count = draft.review_attempts + 1;
   const judgmentCount = draft.review_judgment_failures + Number(rejectAfterRetries.has(failure.error));
-  const reject = judgmentCount >= attemptLimit;
+  const reject = judgmentCount >= reviewJudgmentLimit;
   const backoff = reject ? null : Math.max(
     Math.min(initialBackoffSeconds * 2 ** Math.min(count - 1, 20), maxBackoffSeconds), failure.retryAfterSeconds ?? 0);
   await tx.query(`update draft set review_attempts = $2, review_error = $3,
@@ -269,7 +266,7 @@ function publishAssessment(db: Database, principal: Principal, id: string, attem
   return db.tx(async tx => {
     await lockReviewWrites(tx);
     const currentRights = await access(tx, principal);
-    const { rows: [current] } = await tx.query<RetryDraft>(
+    const { rows: [current] } = await tx.query<Draft>(
       `select d.* from draft d join space s on s.id = d.space_id
         where d.id = $1 and d.state = 'pending' and s.tenant_id = $2 for update of d`, [id, principal.tenant_id]);
     if (signal.aborted) return;
@@ -367,7 +364,7 @@ async function expireReviewRuns(db: Database, limit: number) {
       await tx.query(`update agent_result set status = 'incomplete', updated_at = now()
         where run_id = $1 and status = 'running'`, [id]);
       await tx.query('update conversation set updated_at = now() where id = $1', [conversation_id]);
-      const { rows: [draft] } = await tx.query<RetryDraft>(`
+      const { rows: [draft] } = await tx.query<Draft>(`
         select * from draft where id = $1 and state = 'pending' for update`, [draft_id]);
       if (draft) await recordReviewFailure(tx, draft, { error: 'interrupted' });
     }

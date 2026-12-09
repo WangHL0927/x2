@@ -20,6 +20,7 @@ export type StatusSections = {
       pending: number
       processing: number
       queued_human: number
+      attention: number
       oldest_wait_minutes: Metric
     }
     series: (Point & {

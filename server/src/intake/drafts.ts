@@ -11,7 +11,7 @@ import type { Actor } from '../access/index.ts';
 import { ApiError, notFound } from '../shared/index.ts';
 import type { Channel } from '../shared/index.ts';
 import { idInput, parse } from '../shared/index.ts';
-import { textKey } from '../shared/index.ts';
+import { draftAttention, textKey } from '../shared/index.ts';
 import { writeTags } from '../memory/index.ts';
 import type { TagState } from '../memory/index.ts';
 import type { Context } from '../access/index.ts';
@@ -43,12 +43,15 @@ export type Draft = {
   decided_at: Date | null;
   review_attempts: number;
   review_retry_at: Date | null;
+  review_judgment_failures: number;
   review_error: string | null;
   decision: ReviewDecision | null;
   generated_from_draft_id: string | null;
   task_id: string | null;
   absorbed: { page_id: string; base_rev: number }[] | null;
 };
+
+export const reviewJudgmentLimit = 3;
 
 export function isGenerated(draft: Draft) {
   return !!(draft.generated_from_draft_id || draft.task_id);
@@ -148,7 +151,8 @@ const taskLink = `(select jsonb_build_object('id', t.id, 'kind', t.kind) from ta
 const draftDisplay = (visibleSpaces: '$1' | '$2') => `
   select d.id, d.op, d.space_id, d.proposed, d.target_page_id, d.base_rev,
     d.evidence, d.principal_type, d.principal_id, d.key_id, d.channel, d.state, d.created_at, d.decided_at, d.decision,
-    d.projects, d.generated_from_draft_id, d.review_attempts, d.review_error, d.task_id, d.absorbed,
+    d.projects, d.generated_from_draft_id, d.review_attempts, d.review_error, d.review_retry_at,
+    d.review_judgment_failures, ${reviewJudgmentLimit} as review_judgment_limit, d.task_id, d.absorbed,
     ${taskLink} as task, ${spaceName} as space, ${draftProjects} as project_names, p.title as target_title,
     coalesce(d.proposed->>'kind', p.kind) as kind,
     ${submitterRef} as subject,
@@ -160,7 +164,8 @@ const draftDisplay = (visibleSpaces: '$1' | '$2') => `
   left join page published on published.id::text = d.decision->>'page_id'
     and published.space_id = any(${visibleSpaces}::uuid[])`;
 
-type DraftDisplay = Draft & { space: string; project_names: string[]; subject: PrincipalRef; task: { id: string; kind: TaskKind } | null };
+type DraftDisplay = Draft & { space: string; project_names: string[]; subject: PrincipalRef;
+  task: { id: string; kind: TaskKind } | null; review_judgment_limit: number };
 
 export function decisionFields(decision: ReviewDecision): ReviewDecision {
   const { reason, reviewer_type, reviewer, model_outcome, run_id, duplicate_of, basis, grounds, result_id, conflicts_with, target_page_id,
@@ -254,11 +259,11 @@ export async function listDrafts({ db, actor }: Context, raw: unknown) {
   requireUser(actor);
   const rights = await access(db, actor);
   const input = parse(draftListInput, raw);
-  const { state, kind, q, submitter, project } = input.filters ?? {};
+  const { state, kind, q, submitter, project, attention } = input.filters ?? {};
   const values = (value: string | string[] | undefined) =>
     typeof value === 'string' ? [value] : value ?? null;
   const params = [rights.read_space_ids, values(state), input.rows, (input.page - 1) * input.rows,
-    values(kind), q ?? null, submitter ?? null, values(project)];
+    values(kind), q ?? null, submitter ?? null, values(project), attention ?? false];
   const date = input.sort;
   // Count and page over IDs before loading display data or resolving references.
   const page = `
@@ -274,12 +279,13 @@ export async function listDrafts({ db, actor }: Context, raw: unknown) {
           or strpos(lower(coalesce(d.proposed->>'body', '')), lower($6)) > 0)
         and ($7::text[] is null or (d.principal_type || ':' || d.principal_id::text) = any($7))
         and ($8::uuid[] is null or ${draftProjectIds} && $8)
+        and (not $9::boolean or ${draftAttention})
     ), batch as (
       select * from matches order by sort_at desc nulls last, id limit $3 offset $4
     ), tally as (select count(*)::int as total from matches)`;
   const [{ total, items }] = await db.query<{ total: number; items: unknown[] }>(`
     ${page}, display as (
-      select d.id, d.op, d.state, d.created_at, d.decided_at, d.channel, ${submitterRef} as submitter, batch.sort_at,
+      select d.id, d.op, d.state, d.review_error, d.created_at, d.decided_at, d.channel, ${submitterRef} as submitter, batch.sort_at,
         coalesce(d.proposed->>'title', p.title) as title,
         jsonb_build_object('kind', d.proposed->>'kind') as proposed,
         case when p.id is not null then jsonb_build_object('kind', p.kind) end as target,
@@ -438,8 +444,11 @@ export async function decideDraft(client: PoolClient, rights: Access, draft: Dra
         proposed = case when $4::text is null then proposed else proposed || jsonb_build_object('body', $4::text) end
       where id = $3`, [outcome, decision, id, body ?? null]);
     if (draft.task_id && outcome === 'rejected') {
-      if (decisionReason === 'conflict') await requeueTask(client, draft.task_id);
-      else await setDraftTaskCooldown(client, draft.task_id);
+      if (publicationError === 'conflict' || (note.reviewer_type === 'rule' && note.reason === 'conflict')) {
+        await requeueTask(client, draft.task_id);
+      } else {
+        await setDraftTaskCooldown(client, draft.task_id, decision.reason !== 'ai_failed');
+      }
     }
   }
   await events.write('audit', {

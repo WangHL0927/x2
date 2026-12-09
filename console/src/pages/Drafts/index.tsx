@@ -19,7 +19,7 @@ import { formatDateTime } from '@/utils/datetime'
 import { draftPageSize, listDrafts } from './queue'
 import DraftStats from './Stats'
 
-type StateFilter = 'queued_human' | 'pending' | 'admitted' | 'rejected' | 'all'
+type StateFilter = 'attention' | 'queued_human' | 'pending' | 'admitted' | 'rejected' | 'all'
 type Filters = {
   state: StateFilter
   q?: string
@@ -27,8 +27,9 @@ type Filters = {
   project?: string[]
   submitter?: string[]
 }
-const defaultFilter = 'queued_human'
-const statesByFilter: Record<StateFilter, DraftState[]> = {
+const defaultFilter = 'attention'
+const statesByFilter: Record<StateFilter, DraftState[] | undefined> = {
+  attention: undefined,
   queued_human: ['queued_human'],
   pending: ['pending'],
   admitted: ['approved', 'merged'],
@@ -84,6 +85,7 @@ const Drafts: React.FC = () => {
       post<Items<Agent>>('/agent/list', {}, signal).then(({ result }) => result.items)
   })
   const listFilters = {
+    attention: stateFilter === 'attention' ? true : undefined,
     state: statesByFilter[stateFilter],
     kind: kind?.length ? kind : undefined,
     project: project?.length ? project : undefined,
@@ -167,6 +169,7 @@ const Drafts: React.FC = () => {
   const columns: ProColumns<DraftSummary>[] = [
     searchSelect('state', formatMessage({ id: 'draft.filter' }), [
       { value: defaultFilter, label: formatMessage({ id: 'draft.needsAttention' }) },
+      { value: 'queued_human', label: semantics.draft_state.queued_human.label },
       { value: 'pending', label: semantics.draft_state.pending.label },
       { value: 'admitted', label: formatMessage({ id: 'draft.admittedFilter' }) },
       { value: 'rejected', label: semantics.draft_state.rejected.label },
@@ -207,9 +210,14 @@ const Drafts: React.FC = () => {
       key: 'stateLabel',
       search: false,
       render: (_, draft) => (
-        <Tag color={semantics.draft_state[draft.state].color}>
-          {semantics.draft_state[draft.state].label}
-        </Tag>
+        <Flex gap="small" wrap="wrap">
+          <Tag color={semantics.draft_state[draft.state].color}>
+            {semantics.draft_state[draft.state].label}
+          </Tag>
+          {draft.state === 'pending' && draft.review_error !== null && (
+            <Tag color="error">{formatMessage({ id: 'draft.reviewError' })}</Tag>
+          )}
+        </Flex>
       )
     },
     {

@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { after, before, test } from 'node:test';
 import type { Actor } from '../src/access/auth.ts';
 import { embeddingResponse, fixtureUser, fixtureAgent, fixtureKey, fixtureSpace, testDatabaseUrl } from './fixtures.ts';
-import { fixtureAgentModel, fixtureEmbedding, fixtureProvider, mockModelBaseURL, mockModels, toolMessage } from './retrieval-fixtures.ts';
+import { createDraft, fixtureAgentModel, fixtureEmbedding, fixtureProvider, mockModelBaseURL, mockModels, retrievalFixture, toolMessage } from './retrieval-fixtures.ts';
 import { createPool, database } from '../src/shared/db.ts';
 import { buildServer } from '../src/main.ts';
 import { migrate } from '../src/shared/migrate.ts';
@@ -66,6 +66,7 @@ async function result<T>(response: ReturnType<typeof post>) {
 type Decision = Record<string, unknown> & { reviewer: { type: 'agent' | 'user'; id: string; name: string } | null; reason: string; outcome: string };
 type RecordOfDraft = { id: string; state: string; decision: Decision; explicit: boolean;
   page_id: string | null; review_attempts: number; review_error: string | null;
+  review_retry_at: string | null; review_judgment_failures: number; review_judgment_limit: number;
   followup_draft: { id: string; title: string | null } | null };
 type Provenance = { origin: { kind: string; draft_id?: string }; evidence_snippet?: string | null };
 const retryAt = async (id: string) =>
@@ -473,6 +474,26 @@ test('transient failures stay pending with exponential backoff', async () => {
   }
 });
 
+test('attention lists and counts drafts awaiting a person or paused by a review error', async t => {
+  const f = await retrievalFixture(t);
+  const { draft_id: regular } = await f.result('draft/submit', createDraft('Ordinary pending draft'));
+  const { draft_id: errored } = await f.result('draft/submit', createDraft('Pending draft with review error'));
+  const { draft_id: queued } = await f.result('draft/submit', createDraft('Waiting for human review'));
+  await f.db.query("update draft set review_error = 'ai_http_error' where id = $1", [errored]);
+  await f.db.query("update draft set state = 'queued_human' where id = $1", [queued]);
+
+  const { items, total } = await f.result('draft/list', { filters: { attention: true } }, f.readerKey);
+  assert.equal(total, 2);
+  assert.deepEqual(new Map(items.map((item: { id: string; review_error: string | null }) => [item.id, item.review_error])),
+    new Map([[errored, 'ai_http_error'], [queued, null]]));
+  assert.ok(!items.some((item: { id: string }) => item.id === regular));
+  const pending = await f.result('draft/list', { filters: { attention: true, state: 'pending' } }, f.readerKey);
+  assert.equal(pending.total, 1);
+  assert.deepEqual(pending.items.map((item: { id: string }) => item.id), [errored]);
+  const { sections } = await f.result('status/get', { sections: ['drafts'] }, f.readerKey);
+  assert.equal(sections.drafts.counts.attention, 2);
+});
+
 test('three judgment failures reject; transient failures do not count toward rejection', async t => {
   const invalidJson = () => Response.json({ choices: [{ message: toolMessage('submit_verdict', '{') }] });
   let replies: (() => Response)[] = [];
@@ -484,7 +505,12 @@ test('three judgment failures reject; transient failures do not count toward rej
   ] as const) {
     const id = await submit(draft(scenario));
     replies = [firstReply, invalidJson, invalidJson];
+    const startedAt = Date.now();
     assert.equal(await runReviewBatch(db, {}), 1);
+    const first = await decision(id);
+    assert.deepEqual([first.state, first.review_attempts, first.review_judgment_failures, first.review_judgment_limit],
+      ['pending', 1, Number(firstReply === invalidJson), 3]);
+    assert.ok(first.review_retry_at && Date.parse(first.review_retry_at) > startedAt);
     await allowRetryNow(id);
     assert.equal(await runReviewBatch(db, {}), 1);
     await allowRetryNow(id);

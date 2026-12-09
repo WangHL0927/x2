@@ -64,6 +64,7 @@ const failed: Task = {
   pages: [{ id: 'page', title: '电池页' }],
   input: {},
   attempts: 1,
+  draft_count: 0,
   conversation_id: null,
   can_retry: true,
   can_dismiss: true,
@@ -104,8 +105,8 @@ it('shows the failed task as dismissed and keeps the link from the completed tag
   await screen.findByText(messages['task.dismissed'])
 })
 
-it('shows a failed task as queued after retrying it', async () => {
-  let task = failed
+it('shows a dismissed task as queued after retrying it', async () => {
+  let task: Task = { ...failed, state: 'dismissed', can_dismiss: false }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, options: RequestInit) => {
@@ -113,7 +114,7 @@ it('shows a failed task as queued after retrying it', async () => {
       if (url === '/v1/task/summary') return envelope(summary)
       if (url === '/v1/task/list') return envelope({ items: [task], total: 1 })
       if (url === '/v1/task/retry' && JSON.parse(String(options.body)).id === task.id) {
-        task = { ...task, state: 'queued', can_retry: false, result: null }
+        task = { ...task, state: 'queued', can_retry: false, can_dismiss: true, result: null }
         return envelope(null)
       }
       throw new Error(url)
@@ -124,5 +125,5 @@ it('shows a failed task as queued after retrying it', async () => {
   const row = await screen.findByRole('row', { name: /电池页/ })
   fireEvent.click(await within(row).findByRole('button', { name: /重\s*试/ }))
   await within(row).findByText(messages['task.queued'])
-  expect(within(row).queryByText(messages['task.failed'])).toBeNull()
+  expect(within(row).queryByText(messages['task.dismissed'])).toBeNull()
 })

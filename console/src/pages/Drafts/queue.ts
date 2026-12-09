@@ -14,7 +14,8 @@ export const draftPageSize = 20
 export function listDrafts(
   page: number,
   filters: {
-    state: DraftState[]
+    state?: DraftState[]
+    attention?: boolean
     kind?: Kind[]
     project?: string[]
     q?: string
@@ -27,9 +28,9 @@ export function listDrafts(
     {
       page,
       rows: draftPageSize,
-      sort: filters.state.every((state) => openStates.includes(state))
-        ? 'created_at'
-        : 'decided_at',
+      sort: filters.state?.some((state) => !openStates.includes(state))
+        ? 'decided_at'
+        : 'created_at',
       filters
     },
     signal

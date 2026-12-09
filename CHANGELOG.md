@@ -9,6 +9,10 @@
 - 合并整理草稿不再转为待人工：审核员拿不准、或通过时标出重复或冲突，一律驳回，任务进入冷却。已在待人工的草稿不受影响，可在 console 处理或送回重审。[入库与审核](docs/decisions/03-intake-and-review.md)
 - console 草稿详情在 AI 裁决带冲突或重复时显示裁决卡片，列出冲突页与重复页。
 - 人工发起单页修正时 `instruction` 可省略，省略时按该页当前版本带说明的质量反馈修正；`/page/get` 新增 `noted_quality_feedback`。console 整理弹窗列出该页的反馈类型，有带说明的反馈时指令可留空。[任务队列](docs/03-api.md#任务队列)
+- 整理任务仅因发布冲突或规则判定的冲突触发重排。系统入队时，同一分组的最新任务已有无需修改或非冲突判断类驳回标记，且成员与版本相同，就跳过入队。过期标记也生效，技术性驳回会清除标记。[整理与维护任务](docs/decisions/06-upkeep-tasks.md#触发与防循环)
+- 任务条目新增 `draft_count`，console 在累计产稿超过一份时显示总数，并按接口权限标记显示重试和放弃操作。[任务队列](docs/03-api.md#任务队列)
+- `/draft/list` 新增 `filters.attention` 和摘要字段 `review_error`，`/status/get` 的草稿统计新增 `counts.attention`。console 草稿默认显示待人工和审核出错的待审稿。[草稿提交与审核](docs/03-api.md#草稿提交与审核)
+- `/draft/get` 新增 `review_retry_at`、`review_judgment_failures` 和 `review_judgment_limit`，console 草稿详情显示审核失败次数和下次可重审时间。[草稿提交与审核](docs/03-api.md#草稿提交与审核)
 
 ## [0.4.0] - 2026-12-09
 
