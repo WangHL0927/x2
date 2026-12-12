@@ -55,6 +55,10 @@ const brushCursor = {
   brushOption: { brushType: 'lineX', brushMode: 'single' }
 }
 
+// connect() hands one drag's brushEnd to every chart in the group within the same task,
+// so only the first chart to hear of a range reports it.
+const reported = new Set<string>()
+
 const EChart: React.FC<Props> = ({ option, group, onBrush }) => {
   const element = useRef<HTMLDivElement>(null)
   const chart = useRef<ECharts>(null)
@@ -77,8 +81,14 @@ const EChart: React.FC<Props> = ({ option, group, onBrush }) => {
     activeTheme.current = initialTheme.current
     instance.on('brushEnd', (event: unknown) => {
       const range = (event as { areas?: { coordRange?: unknown }[] }).areas?.[0]?.coordRange
-      if (Array.isArray(range) && typeof range[0] === 'number' && typeof range[1] === 'number')
-        brushed.current?.([range[0], range[1]])
+      if (Array.isArray(range) && typeof range[0] === 'number' && typeof range[1] === 'number') {
+        const key = `${instance.group}:${range[0]}:${range[1]}`
+        if (!reported.has(key)) {
+          reported.add(key)
+          queueMicrotask(() => reported.delete(key))
+          brushed.current?.([range[0], range[1]])
+        }
+      }
       // The page marks the chosen range itself, so the drag cover is removed.
       instance.dispatchAction({ type: 'brush', areas: [] })
     })

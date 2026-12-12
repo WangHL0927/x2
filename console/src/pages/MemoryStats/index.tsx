@@ -109,9 +109,13 @@ const MemoryStats: React.FC = () => {
         <Card
           variant="borderless"
           activeTabKey={tab}
-          onTabChange={(key) =>
-            update((next) => (key === 'retrieval' ? next.set('tab', key) : next.delete('tab')))
-          }
+          onTabChange={(key) => {
+            // Only a pick needs the range fixed in the URL; switching tabs keeps a quick range moving.
+            const next = new URLSearchParams(params)
+            if (key === 'retrieval') next.set('tab', key)
+            else next.delete('tab')
+            setParams(next, { replace: true })
+          }}
           tabList={[
             { key: 'health', label: formatMessage({ id: 'status.health' }) },
             { key: 'retrieval', label: formatMessage({ id: 'status.retrieval' }) }
