@@ -570,7 +570,6 @@ export default {
   'status.retrievalUsefulness': 'Search usefulness rate',
   'status.retrievalUsefulnessHint':
     'Agent feedback on results from queries with search terms. Browsing the list is excluded.',
-  'status.retrievalUsefulnessValue': '{rate} (helpful {useful} · irrelevant {irrelevant})',
   'status.backlog': 'Backlog',
   'status.oldestWait': 'Longest wait',
   'status.rejectRate': 'Rejection rate (selected period)',
@@ -609,15 +608,21 @@ export default {
   'status.untagged': 'Untagged pages',
   'status.coldPages': 'Pages with no search recalls in 30 days',
   'status.topics': 'Topics pending consolidation',
-  'status.pageHealth': 'Active pages, new pages, and quality feedback',
+  'status.needsReviewPages': 'Flagged for review',
+  'status.newAndAbsorbed': 'New and merged pages',
+  'status.selectedRange': 'Selected {from} – {to}',
+  'status.selectedScopeHealth':
+    'Only View logs uses the selected period; the summary and charts still cover the whole range',
+  'status.selectedScopeRetrieval':
+    'Only the zero-hit list and View logs use the selected period; the summary and charts still cover the whole range',
+  'status.clearSelection': 'Clear selection',
   'status.activePages': 'Active pages',
   'status.newPages': 'New pages',
   'status.qualityFeedback': 'New quality feedback',
   'status.fragmentRatio': 'Fragment share',
   'status.fragmentRatioHint':
     'At publication, the server classifies pages under 300 characters at version 1 as fragments. They become knowledge after consolidation or an update. Share = fragments ÷ active pages. The daily consolidation scan only merges groups of similar pages that include a fragment.',
-  'status.queryActivity': 'Queries and relevance feedback',
-  'status.noQueryActivity': 'No queries or feedback in the selected period',
+  'status.noQueryActivity': 'No queries in the selected period',
   'status.queries': 'Queries',
   'status.queryRates': 'Zero hits and fallback',
   'status.zeroHitRate': 'Zero-hit rate',

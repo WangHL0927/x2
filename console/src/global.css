@@ -309,6 +309,53 @@ body {
   min-width: 0;
 }
 
+/* Memory statistics stack several small charts on one time axis, each named in a fixed left column. */
+.app-stats-rows {
+  --app-echart-height: 10rem;
+}
+
+/* Desktop spreads the headline numbers evenly across the width; narrow screens wrap them. */
+.app-stats-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--app-space-sm) var(--app-space);
+  padding-block-end: var(--app-space-md);
+  border-block-end: var(--ant-line-width) solid var(--ant-color-split);
+}
+
+.app-stats-number {
+  font-size: var(--ant-font-size-heading-3);
+  font-weight: var(--ant-font-weight-strong);
+  line-height: var(--ant-line-height-heading-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Two figures share a row name, so each stays smaller than a lone headline number. */
+.app-stats-number-sm {
+  font-size: 18px;
+  font-weight: var(--ant-font-weight-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-stats-row {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr);
+  gap: var(--app-space-md);
+  align-items: center;
+}
+
+/* Narrow screens put the name back above its chart. */
+@media (max-width: 767px) {
+  .app-stats-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--app-space-xs);
+  }
+
+  .app-stats-extra {
+    max-inline-size: calc(100vw - 2 * (var(--ant-padding-lg) + var(--ant-padding)));
+  }
+}
+
 .app-consolidate-comparison {
   display: grid;
   grid-auto-flow: column;

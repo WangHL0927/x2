@@ -1,93 +1,139 @@
 import { Link, useIntl } from '@umijs/max'
-import { Descriptions } from 'antd'
 import type { Status } from '@/api/types'
-import Section from '@/pages/Observe/Section'
-import Trend, { points } from '@/pages/Observe/TimeTrend'
+import { points } from '@/pages/Observe/TimeTrend'
+import type { TimeRange } from '@/utils/datetime-range'
+import { axisRow, Summary, TrendRow } from './Rows'
 
-const MemoryHealth: React.FC<{ health: NonNullable<Status<'health'>['sections']['health']> }> = ({
-  health
-}) => {
+const MemoryHealth: React.FC<{
+  health: NonNullable<Status<'health'>['sections']['health']>
+  selected?: TimeRange
+  onBrush: (range: [number, number]) => void
+  /** Shown between the summary and the charts. */
+  children?: React.ReactNode
+}> = ({ health, selected, onBrush, children }) => {
   const { formatMessage, formatNumber } = useIntl()
-  const value = (count: number | null) =>
-    count === null ? formatMessage({ id: 'status.noData' }) : formatNumber(count)
-  const activePages = formatMessage({ id: 'status.activePages' })
+  const noData = formatMessage({ id: 'status.noData' })
+  const value = (count: number | null | undefined) =>
+    count === null || count === undefined ? noData : formatNumber(count)
+  const latest = (pick: (row: (typeof health.series)[number]) => number | null) =>
+    health.series.map(pick).findLast((count) => count !== null)
+  const total = (pick: (row: (typeof health.series)[number]) => number | null) => {
+    const counts = health.series.map(pick).filter((count): count is number => count !== null)
+    return counts.length ? counts.reduce((sum, count) => sum + count, 0) : null
+  }
+  const latestActive = latest((row) => row.active_pages)
+  const latestFragments = latest((row) => row.fragment_ratio)
+  const added = total((row) => row.new_pages)
+  const absorbed = total((row) => row.absorbed_pages)
+  const shared = { rows: health.series, bucket: health.bucket, selected, onBrush }
+  const data = {
+    active: points(health.series, [
+      [formatMessage({ id: 'status.activePages' }), (row) => row.active_pages, 'stats.primary']
+    ]),
+    flow: points(health.series, [
+      [formatMessage({ id: 'status.newPages' }), (row) => row.new_pages, 'stats.new'],
+      [formatMessage({ id: 'status.absorbedPages' }), (row) => row.absorbed_pages, 'stats.absorbed']
+    ]),
+    quality: points(health.series, [
+      [
+        formatMessage({ id: 'status.qualityFeedback' }),
+        (row) => row.quality_feedback,
+        'stats.quality'
+      ]
+    ]),
+    fragments: points(health.series, [
+      [formatMessage({ id: 'status.fragmentRatio' }), (row) => row.fragment_ratio, 'stats.primary']
+    ])
+  }
+  const axis = axisRow(
+    [data.active, data.flow, data.quality, data.fragments].map((d) => ({ data: d }))
+  )
 
   return (
-    <Section title={formatMessage({ id: 'status.health' })}>
-      <Descriptions
-        size="small"
-        column={{ xs: 1, sm: 3 }}
+    <>
+      <Summary
         items={[
+          {
+            key: 'active',
+            title: formatMessage({ id: 'status.activePages' }),
+            value: value(latestActive)
+          },
+          {
+            key: 'needs-review',
+            title: formatMessage({ id: 'status.needsReviewPages' }),
+            value: value(health.counts.needs_review),
+            wrap: (node) => <Link to="/memory?review=1">{node}</Link>
+          },
+          {
+            key: 'topics',
+            title: formatMessage({ id: 'status.topics' }),
+            value: value(health.counts.pending_topics),
+            wrap: (node) => <Link to="/tasks">{node}</Link>
+          },
+          {
+            key: 'cold-pages',
+            title: formatMessage({ id: 'status.coldPages' }),
+            value: value(health.counts.cold_pages)
+          },
           ...(health.counts.untagged_pages > 0
             ? [
                 {
                   key: 'tags',
-                  label: formatMessage({ id: 'status.untagged' }),
-                  children: value(health.counts.untagged_pages)
+                  title: formatMessage({ id: 'status.untagged' }),
+                  value: value(health.counts.untagged_pages)
                 }
               ]
-            : []),
-          {
-            key: 'topics',
-            label: formatMessage({ id: 'status.topics' }),
-            children: <Link to="/tasks">{value(health.counts.pending_topics)}</Link>
-          },
-          {
-            key: 'needs-review',
-            children: (
-              <Link to="/memory?review=1">
-                {formatMessage(
-                  { id: 'status.needsReview' },
-                  { count: value(health.counts.needs_review) }
-                )}
-              </Link>
-            )
-          },
-          {
-            key: 'cold-pages',
-            label: formatMessage({ id: 'status.coldPages' }),
-            children: value(health.counts.cold_pages)
-          }
+            : [])
         ]}
       />
-      <Trend
-        bucket={health.bucket}
-        title={formatMessage({ id: 'status.pageHealth' })}
-        data={points(health.series, [
-          [activePages, (row) => row.active_pages],
-          [formatMessage({ id: 'status.newPages' }), (row) => row.new_pages],
-          [formatMessage({ id: 'status.qualityFeedback' }), (row) => row.quality_feedback],
-          [formatMessage({ id: 'status.absorbedPages' }), (row) => row.absorbed_pages]
-        ])}
-        configure={(option) => ({
-          ...option,
-          yAxis: [option.yAxis, { ...option.yAxis, position: 'right', splitLine: { show: false } }],
-          series: option.series.map((series) =>
-            series.name === activePages
-              ? {
-                  name: series.name,
-                  data: series.data,
-                  itemStyle: series.itemStyle,
-                  type: 'line',
-                  yAxisIndex: 1,
-                  connectNulls: false,
-                  symbolSize: 5
-                }
-              : series
-          )
-        })}
+      {children}
+      <TrendRow
+        {...shared}
+        line
+        axisLabels={axis === 0}
+        title={formatMessage({ id: 'status.activePages' })}
+        values={[]}
+        data={data.active}
       />
-      <Trend
-        bucket={health.bucket}
+      <TrendRow
+        {...shared}
+        axisLabels={axis === 1}
+        title={formatMessage({ id: 'status.newAndAbsorbed' })}
+        values={[
+          { text: added === null ? noData : `+${formatNumber(added)}`, meaning: 'stats.new' },
+          {
+            text: absorbed === null ? noData : `−${formatNumber(absorbed)}`,
+            meaning: 'stats.absorbed'
+          }
+        ]}
+        data={data.flow}
+      />
+      <TrendRow
+        {...shared}
+        axisLabels={axis === 2}
+        title={formatMessage({ id: 'status.qualityFeedback' })}
+        values={[{ text: value(total((row) => row.quality_feedback)), meaning: 'stats.quality' }]}
+        data={data.quality}
+      />
+      <TrendRow
+        {...shared}
         percent
+        openMax
+        axisLabels={axis === 3}
         title={formatMessage({ id: 'status.fragmentRatio' })}
         hint={formatMessage({ id: 'status.fragmentRatioHint' })}
-        configure={(option) => ({ ...option, yAxis: { ...option.yAxis, max: undefined } })}
-        data={points(health.series, [
-          [formatMessage({ id: 'status.fragmentRatio' }), (row) => row.fragment_ratio]
-        ])}
+        values={[
+          {
+            text:
+              latestFragments === null || latestFragments === undefined
+                ? noData
+                : formatNumber(latestFragments, { style: 'percent', maximumFractionDigits: 1 }),
+            meaning: 'stats.primary'
+          }
+        ]}
+        data={data.fragments}
       />
-    </Section>
+    </>
   )
 }
 

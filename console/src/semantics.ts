@@ -15,7 +15,14 @@ export const chartColorTokens = {
   'storage.conversations': 'cyan6',
   'storage.logs': 'gold6',
   'storage.metrics': 'green6',
-  'storage.other': 'colorTextTertiary'
+  'storage.other': 'colorTextTertiary',
+  'stats.primary': 'colorPrimary',
+  'stats.new': 'cyan6',
+  'stats.absorbed': 'gold6',
+  'stats.quality': 'purple6',
+  'stats.degraded': 'gold6',
+  'stats.p50': 'cyan6',
+  'stats.p95': 'purple6'
 } as const satisfies Record<string, keyof GlobalToken>
 
 type FormatMessage = (descriptor: { id: string }) => string
