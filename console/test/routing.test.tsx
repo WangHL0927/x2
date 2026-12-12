@@ -424,7 +424,10 @@ const pageContent: Record<string, () => Promise<unknown>> = {
   '/drafts': () => screen.findByRole('link', { name: draftSummary.title ?? '' }),
   '/drafts/:id': () => screen.findByText('fixture-draft-body'),
   '/tasks': () => screen.findByRole('link', { name: /fixture-task-page/ }),
-  '/stats': () => screen.findByText('fixture-zero-hit-query'),
+  '/stats': async () => {
+    fireEvent.click(await screen.findByRole('tab', { name: messages['status.retrieval'] }))
+    await screen.findByText('fixture-zero-hit-query')
+  },
   '/memory/:id': () => screen.findByText(page.body),
   '/agents': () => screen.findByText('fixture-agent'),
   '/agents/:id': () => screen.findByText('fixture-builtin-prompt'),

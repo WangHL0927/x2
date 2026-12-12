@@ -19,6 +19,8 @@ type Props = {
   line?: boolean
   zeroText?: string
   configure?: (option: ReturnType<typeof getChartConfig>) => ChartOption
+  group?: string
+  onBrush?: (range: [number, number]) => void
 }
 
 export function points<T extends { t: string }>(
@@ -66,6 +68,11 @@ export function groupedPoints<
   )
 }
 
+/** Whether a trend draws its chart; otherwise it shows a no-data or zero-activity note. */
+export const plotted = (data: { value: number | null }[], zeroText?: string) =>
+  data.some(({ value }) => value !== null) &&
+  !(zeroText && data.every(({ value }) => value === null || value === 0))
+
 const TimeTrend: React.FC<Props> = ({
   title,
   hint,
@@ -75,7 +82,9 @@ const TimeTrend: React.FC<Props> = ({
   stack,
   line,
   zeroText,
-  configure
+  configure,
+  group,
+  onBrush
 }) => {
   const { formatMessage, formatNumber, locale } = useIntl()
   const { mode } = useTheme()
@@ -96,11 +105,7 @@ const TimeTrend: React.FC<Props> = ({
     .filter(({ data }) => data.every(([, value]) => value === null))
     .map(({ name }) => name)
   const hasData = series.length > unknown.length
-  const emptyText = !hasData
-    ? missing
-    : zeroText && data.every(({ value }) => value === null || value === 0)
-      ? zeroText
-      : undefined
+  const emptyText = !hasData ? missing : plotted(data, zeroText) ? undefined : zeroText
   const option = getChartConfig({
     series,
     token: chartTokens[mode],
@@ -131,7 +136,7 @@ const TimeTrend: React.FC<Props> = ({
         <Typography.Text type="secondary">{emptyText}</Typography.Text>
       ) : (
         <>
-          <EChart option={configure ? configure(option) : option} />
+          <EChart option={configure ? configure(option) : option} group={group} onBrush={onBrush} />
           {unknown.length > 0 && (
             <Typography.Text type="secondary">
               {formatMessage(

@@ -25,8 +25,9 @@ export function useObserveRange(onUnchanged?: () => void, defaultPreset?: QuickR
   const updateRange = (next: DateTimeRangeSelection) => {
     const search = params.toString()
     const rest = new URLSearchParams(params)
-    // A log page cursor belongs to the old range.
+    // A log page cursor and a period picked on the stats charts belong to the old range.
     rest.delete('cursor')
+    rest.delete('pick')
     const updated = writeRangeSelection(rest.toString(), next)
     if (updated.slice(1) === search) onUnchanged?.()
     else setParams(updated, { replace: next.preset !== null && next.preset === selection.preset })

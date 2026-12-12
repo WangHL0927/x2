@@ -1,14 +1,18 @@
 import { theme } from 'antd'
 import { BarChart, type BarSeriesOption, LineChart, type LineSeriesOption } from 'echarts/charts'
 import {
+  BrushComponent,
+  type BrushComponentOption,
   GridComponent,
   type GridComponentOption,
   LegendComponent,
   type LegendComponentOption,
+  MarkAreaComponent,
+  type MarkAreaComponentOption,
   TooltipComponent,
   type TooltipComponentOption
 } from 'echarts/components'
-import { type ComposeOption, type ECharts, graphic, init, use } from 'echarts/core'
+import { type ComposeOption, connect, type ECharts, graphic, init, use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useEffect, useRef, useState } from 'react'
 import { timelineLegend } from '@/components/ChartTimeLine/chart-config'
@@ -16,17 +20,42 @@ import { useTheme } from '@/theme'
 import { chartTheme } from './theme'
 import './style.css'
 
-use([BarChart, LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
+use([
+  BarChart,
+  LineChart,
+  BrushComponent,
+  GridComponent,
+  LegendComponent,
+  MarkAreaComponent,
+  TooltipComponent,
+  CanvasRenderer
+])
 
 export type ChartOption = ComposeOption<
   | BarSeriesOption
   | LineSeriesOption
+  | BrushComponentOption
   | GridComponentOption
   | LegendComponentOption
+  | MarkAreaComponentOption
   | TooltipComponentOption
 >
 
-const EChart: React.FC<{ option: ChartOption }> = ({ option }) => {
+type Props = {
+  option: ChartOption
+  /** Charts in the same group show their tooltips together. */
+  group?: string
+  /** Lets the user drag across the x axis and reports the chosen axis values. */
+  onBrush?: (range: [number, number]) => void
+}
+
+const brushCursor = {
+  type: 'takeGlobalCursor',
+  key: 'brush',
+  brushOption: { brushType: 'lineX', brushMode: 'single' }
+}
+
+const EChart: React.FC<Props> = ({ option, group, onBrush }) => {
   const element = useRef<HTMLDivElement>(null)
   const chart = useRef<ECharts>(null)
   const [width, setWidth] = useState(0)
@@ -34,12 +63,25 @@ const EChart: React.FC<{ option: ChartOption }> = ({ option }) => {
   const { mode } = useTheme()
   const initialTheme = useRef(chartTheme(mode))
   const activeTheme = useRef(initialTheme.current)
+  const brushed = useRef(onBrush)
+  const brushable = Boolean(onBrush)
+
+  useEffect(() => {
+    brushed.current = onBrush
+  }, [onBrush])
 
   useEffect(() => {
     if (!element.current) return
     const instance = init(element.current, initialTheme.current, { locale: 'ZH' })
     chart.current = instance
     activeTheme.current = initialTheme.current
+    instance.on('brushEnd', (event: unknown) => {
+      const range = (event as { areas?: { coordRange?: unknown }[] }).areas?.[0]?.coordRange
+      if (Array.isArray(range) && typeof range[0] === 'number' && typeof range[1] === 'number')
+        brushed.current?.([range[0], range[1]])
+      // The page marks the chosen range itself, so the drag cover is removed.
+      instance.dispatchAction({ type: 'brush', areas: [] })
+    })
     const observer = new ResizeObserver(() => {
       instance.resize()
       setWidth(instance.getWidth())
@@ -54,9 +96,28 @@ const EChart: React.FC<{ option: ChartOption }> = ({ option }) => {
 
   useEffect(() => {
     const instance = chart.current
+    if (!instance || !group) return
+    instance.group = group
+    connect(group)
+  }, [group])
+
+  useEffect(() => {
+    const instance = chart.current
     if (!instance) return
-    const { grid, series } = option
-    if (option.legend && grid && !Array.isArray(grid) && Array.isArray(series)) {
+    const full: ChartOption = brushable
+      ? {
+          ...option,
+          brush: {
+            xAxisIndex: 0,
+            brushType: 'lineX',
+            brushMode: 'single',
+            transformable: false,
+            outOfBrush: { colorAlpha: 0.3 }
+          }
+        }
+      : option
+    const { grid, series } = full
+    if (full.legend && grid && !Array.isArray(grid) && Array.isArray(series)) {
       const { top, padding, itemWidth, itemHeight, itemGap } = timelineLegend
       const available = (width || instance.getWidth()) - 2 * padding
       const font = `${token.fontSize}px ${token.fontFamily}`
@@ -78,13 +139,14 @@ const EChart: React.FC<{ option: ChartOption }> = ({ option }) => {
       }
       const legendBottom = top + 2 * padding + height + rowHeight
       instance.setOption(
-        { ...option, grid: { ...grid, top: Math.max(Number(grid.top), legendBottom + itemGap) } },
+        { ...full, grid: { ...grid, top: Math.max(Number(grid.top), legendBottom + itemGap) } },
         { replaceMerge: ['series'] }
       )
     } else {
-      instance.setOption(option, { replaceMerge: ['series'] })
+      instance.setOption(full, { replaceMerge: ['series'] })
     }
-  }, [option, token.fontFamily, token.fontSize, width])
+    if (brushable) instance.dispatchAction(brushCursor)
+  }, [option, brushable, token.fontFamily, token.fontSize, width])
 
   useEffect(() => {
     const next = chartTheme(mode)

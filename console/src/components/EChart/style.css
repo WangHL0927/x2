@@ -1,4 +1,4 @@
 .app-echart {
   inline-size: 100%;
-  block-size: 16rem;
+  block-size: var(--app-echart-height, 16rem);
 }

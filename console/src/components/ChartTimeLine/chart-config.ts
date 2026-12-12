@@ -35,7 +35,9 @@ type TimeLineOptions = {
   formatValue: (value: number) => string
 }
 
-type TimelineChartOption = Omit<ChartOption, 'yAxis' | 'series'> & {
+// Pick, not Omit: ChartOption has an index signature, so Omit would turn every kept key into unknown.
+type TimelineChartOption = Pick<ChartOption, 'animation' | 'grid' | 'legend' | 'tooltip'> & {
+  xAxis: Exclude<NonNullable<ChartOption['xAxis']>, unknown[]> & { type: 'time' }
   yAxis: Exclude<NonNullable<ChartOption['yAxis']>, unknown[]> & { type: 'value' }
   series: (Pick<ChartSeries, 'name' | 'data'> & { itemStyle: { color: string } } & (
       | { type: 'line'; connectNulls: false; symbolSize: number }
