@@ -413,6 +413,19 @@ test('Codex exec recognizes submit and carries wrapped query and read results to
   await f.records(rows);
   const next = f.check('exec', { transcript_path: f.transcript });
   assert.doesNotMatch(next, /^\[/m);
+
+  for (const [id, field, output] of [
+    ['exec-content', 'content', mcpContent(submitReceipt)],
+    ['exec-text', 'content[0].text', submitReceipt]
+  ]) {
+    await f.records([codexTurn('Remember this'), ...wrapped(id,
+      'text((await tools.mcp__memory__submit({})).' + field + ');', output)]);
+    f.prompt(id, 'Remember this');
+    assert.equal(f.stop(id, { transcript_path: f.transcript }), '');
+    const state = await f.state(id);
+    assert.equal(state.pendingCheck, undefined);
+    assert.equal(state.turnsSinceCheck, 0);
+  }
 });
 
 test('Codex exec recognizes complete same-block JSON and skips truncated and unattributable mixed results', async t => {
@@ -441,7 +454,9 @@ test('Codex does not reset the turn count for an untaken submit branch or an una
     ...wrapped('printed-only', `if (false) { ${input} } text(${JSON.stringify(receipt)});`, receipt),
     execCall('unpaired', input), execOutput('wrong-id', JSON.stringify(receipt)),
     ...wrapped('mixed', `if (false) { ${input} } text(await tools.mcp__elsewhere__submit({}));`, receipt),
-    ...wrapped('failed', input, { ...receipt, isError: true })
+    ...wrapped('failed', input, { ...receipt, isError: true }),
+    ...wrapped('failed-content', 'text((await tools.mcp__x2__submit({})).content);', mcpContent({ error: 'failed' })),
+    ...wrapped('sliced-content', 'text((await tools.mcp__x2__submit({})).content[0].text.slice(0, 500));', submitReceipt)
   ]);
   f.prompt('submit-confirmation');
   assert.equal(f.stop('submit-confirmation', { transcript_path: f.transcript }), '');

@@ -103,6 +103,9 @@ function printsSubmitResult(source, firstCode, submit) {
   const before = source.slice(firstCode, submit.start).trimEnd();
   const after = source.slice(submit.close + 1).trim();
   if (/^text\s*\(\s*await$/u.test(before)) return /^\)\s*;?$/u.test(after);
+  if (/^text\s*\(\s*\(\s*await$/u.test(before)) {
+    return /^\)\s*\.content(?:\[0\]\.text)?\s*\)\s*;?$/u.test(after);
+  }
 
   const binding = /^(?:const|let|var)\s+([\w$]+)\s*=\s*await$/u.exec(before);
   const print = /^text\s*\(\s*([\w$]+)(?:\.content\[0\]\.text)?\s*\)\s*;?$/u.exec(
@@ -180,7 +183,7 @@ function execOperations(source, server) {
       i++;
     }
   }
-  // A printed receipt only proves execution if stdout directly serializes the call's return value.
+  // A printed receipt only proves execution if stdout directly serializes the return value or its MCP content.
   if (!printsSubmitResult(source, firstCode, submit)) operations.delete('submit');
   return [...operations];
 }

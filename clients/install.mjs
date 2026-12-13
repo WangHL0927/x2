@@ -9,14 +9,6 @@ const product = 'x2';
 const intakeDirName = product + '-intake';
 const begin = `<!-- ${intakeDirName}:start -->`;
 const end = `<!-- ${intakeDirName}:end -->`;
-const routing = [
-  begin,
-  'When this conversation yields a user-confirmed decision or correction, a distinctive verified result,',
-  'or a reusable project convention, call the `intake_standard` tool of the x2 MCP server (once per session) and submit a draft as it instructs.',
-  'Use current conversation evidence only',
-  'and skip retrieval for intake. If nothing qualifies, finish without a draft.',
-  end
-].join('\n');
 
 const helperMarker = `// Managed by the ${product} intake installer.`;
 
@@ -29,7 +21,15 @@ async function read(path) {
   }
 }
 
-function route(before, uninstall) {
+function route(before, mcpServer, uninstall) {
+  const routing = [
+    begin,
+    'When this conversation yields a user-confirmed decision or correction, a distinctive verified result,',
+    `or a reusable project convention, call the \`intake_standard\` tool of the ${mcpServer} MCP server (once per session) and submit a draft as it instructs.`,
+    'Use current conversation evidence only',
+    'and skip retrieval for intake. If nothing qualifies, finish without a draft.',
+    end
+  ].join('\n');
   const text = before ?? '';
   const start = text.indexOf(begin);
   const finish = text.indexOf(end);
@@ -128,7 +128,7 @@ async function run() {
     global: { type: 'boolean' },
     url: { type: 'string' },
     host: { type: 'string', default: 'all' },
-    // Names the MCP server whose submit tool the PostToolUse hook watches.
+    // Matches the MCP server configured in the host.
     'mcp-server': { type: 'string', default: product },
     // Leaves CLAUDE.md and AGENTS.md alone, for hosts whose instructions already cover intake.
     'no-route': { type: 'boolean' },
@@ -141,7 +141,8 @@ async function run() {
     if (!values.global) throw new Error('--host cursor requires --global');
     if (values.url !== undefined) throw new Error('--host cursor does not accept --url');
   }
-  if (!/^[a-zA-Z0-9_:-]+$/.test(values['mcp-server'])) throw new Error('Invalid MCP server name');
+  const mcpServer = values['mcp-server'];
+  if (!/^[a-zA-Z0-9_:-]+$/.test(mcpServer)) throw new Error('Invalid MCP server name');
 
   if (values.url !== undefined) {
     const url = URL.parse(values.url);
@@ -189,7 +190,7 @@ async function run() {
     const commandHook = () => {
       const args = [triggerPath, host.name];
       const url = values.global ? values.url : undefined;
-      if (values['mcp-server'] !== product || url) args.push(values['mcp-server']);
+      if (mcpServer !== product || url) args.push(mcpServer);
       if (url) args.push(url);
       const command = isClaude
         ? { command: process.execPath, args }
@@ -198,12 +199,14 @@ async function run() {
       return { type: 'command', timeout: 2, ...command };
     };
     const cursorHook = isCursor ? commandHook() : undefined;
+    const cursorArgs = isCursor ? shellQuote(triggerPath) + " 'cursor'" : undefined;
     const ownsHook = entry => {
-      // Match the generated arguments after any Node path, so a Node upgrade does not orphan entries.
       if (isCursor) {
-        const tail = cursorHook.command.slice(shellQuote(process.execPath).length);
-        return typeof entry?.command === 'string' && /^'[^']+'$/u.test(entry.command.slice(0, -tail.length))
-          && entry.command.endsWith(tail);
+        // Recognize commands from earlier aliases and Node installations.
+        if (entry?.timeout !== 2 || typeof entry.command !== 'string' || Object.keys(entry).length !== 2) return false;
+        const args = /^'\/(?:[^']|'"'"')+' (.*)$/su.exec(entry.command)?.[1];
+        return args === cursorArgs || (args?.startsWith(cursorArgs) &&
+          /^ '[a-zA-Z0-9_:-]+'$/u.test(args.slice(cursorArgs.length)));
       }
       if (isClaude) return entry?.args?.[0] === triggerPath;
       return typeof entry?.command === 'string' && entry.command.includes(` ${shellQuote(triggerPath)} `);
@@ -215,10 +218,10 @@ async function run() {
       UserPromptSubmit: [commandHook()],
       ...(isClaude && {
         PreCompact: [commandHook()],
-        PostToolUse: { matcher: `mcp__${values['mcp-server']}__submit`, hooks: [commandHook()] }
+        PostToolUse: { matcher: `mcp__${mcpServer}__submit`, hooks: [commandHook()] }
       })
     };
-    if (host.route && !values['no-route']) await plan(host.route, before => route(before, values.uninstall));
+    if (host.route && !values['no-route']) await plan(host.route, before => route(before, mcpServer, values.uninstall));
     await plan(host.settings, before => updateHooks(before, handlers, ownsHook, values.uninstall, isCursor));
     await plan(triggerPath, before => managed(before, trigger, helperMarker, values.uninstall));
   }
