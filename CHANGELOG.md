@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复
+
+- 客户端路由块使用 `--mcp-server` 指定的配置名。Cursor 重装或卸载时会清理安装器为旧配置名生成的 hook。[客户端接入](clients/README.md)
+- Codex hook 能识别直接输出 MCP 提交回执内容的调用，避免在草稿已收到时再次安排入库检查。
+
 ## [0.5.0] - 2026-12-10
 
 从 0.4.0 升级：按[部署说明](deploy/README.md#升级)或 [Docker 升级](deploy/docker/README.md#5-升级)升级服务，没有新迁移。客户端无需重装。

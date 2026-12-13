@@ -29,7 +29,7 @@ node clients/install.mjs --global --host cursor
 
 项目安装修改项目中的宿主配置并安装脚本。全局安装使用 Claude 的 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）和 Codex 的 `CODEX_HOME`（默认 `~/.codex`）。Cursor 只支持 `--global`，写入 `~/.cursor/hooks.json` 和 `~/.cursor/x2-intake/trigger.mjs`，无路由块。预演只显示变更路径，Codex 安装后还需通过其信任流程启用 hooks。
 
-用 `--mcp-server` 指定 MCP 配置名，默认 `x2`；名称应与宿主中的配置一致。
+用 `--mcp-server` 指定宿主的 MCP 配置名，默认 `x2`。安装器在 hook 和路由块中使用同一配置名。
 
 Claude Code 和 Codex 的全局安装可加 `--url <服务基址>` 开启公告牌拉取，例如 `--global --host codex --url https://x2.example.com`。URL 使用 HTTPS，或本机的 `http://localhost`、`http://127.0.0.1`、`http://[::1]`。项目安装的 hook 不写入 URL。Cursor 的地址来自 MCP 配置，安装器不接受 `--url`。
 
@@ -37,7 +37,7 @@ Claude Code 和 Codex 的全局安装可加 `--url <服务基址>` 开启公告�
 
 按下面的步骤移除安装和配置。
 
-在仓库根目录运行安装器，沿用安装时的 `--host` 和范围。Cursor 使用自定义 `--mcp-server` 时，卸载沿用同一名称。
+在仓库根目录运行安装器，沿用安装时的 `--host` 和范围。
 
 ```sh
 node clients/install.mjs --project /path/to/project --host claude --uninstall

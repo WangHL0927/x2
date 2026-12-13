@@ -110,6 +110,9 @@ test('project install updates in place, retains existing content, and removes on
   const renamed = JSON.parse(await readFile(settings, 'utf8')).hooks;
   assert.equal(renamed.PostToolUse.at(-1).matcher, 'mcp__new-x2__submit');
   assert.equal(renamed.Stop.at(-1).hooks[0].args.at(-1), 'new-x2');
+  for (const path of [agents, claudeInstructions]) {
+    assert.match(await readFile(path, 'utf8'), /intake_standard.*of the new-x2 MCP server/);
+  }
 
   const beforeDryUninstall = await Promise.all(files.map(path => readFile(path, 'utf8')));
   install([...args, '--uninstall', '--dry-run']);
@@ -152,16 +155,17 @@ test('Cursor installs and runs flat hook commands and uninstalls only matching e
     await assert.rejects(readdir(cursor), { code: 'ENOENT' });
   }
 
-  const args = ['--global', '--host', 'cursor', '--mcp-server', 'local-x2'];
+  const args = ['--global', '--host', 'cursor'];
+  const installAlias = alias => install([...args, '--mcp-server', alias], env);
   const settings = join(cursor, 'hooks.json');
   const trigger = join(cursor, 'x2-intake', 'trigger.mjs');
-  const other = { command: `node '${trigger.replaceAll("'", "'\"'\"'")}' 'cursor' 'other-x2'`, timeout: 5 };
+  const other = { command: `'/custom/bin/node' '${trigger.replaceAll("'", "'\"'\"'")}' 'cursor' 'other-x2'`, timeout: 5 };
   const original = { version: 2, custom: { keep: true }, hooks: { beforeSubmitPrompt: [other] } };
   await mkdir(cursor);
   await writeFile(settings, JSON.stringify(original));
   await writeFile(join(root, 'orca'), '#!/bin/sh\nprintf \'%s\\n\' \'{"result":{"automations":[]}}\'\n', { mode: 0o700 });
 
-  install(args, env);
+  installAlias('local-x2');
   const installed = await readFile(settings);
   const config = JSON.parse(installed);
   const own = config.hooks.beforeSubmitPrompt[1];
@@ -170,7 +174,7 @@ test('Cursor installs and runs flat hook commands and uninstalls only matching e
     beforeSubmitPrompt: [other, { command: own.command, timeout: 2 }],
     stop: [{ command: own.command, timeout: 2 }], preCompact: [{ command: own.command, timeout: 2 }]
   } });
-  install(args, env);
+  installAlias('local-x2');
   assert.deepEqual(await readFile(settings), installed);
 
   const result = spawnSync(own.command, [], { shell: true, encoding: 'utf8', env,
@@ -179,8 +183,22 @@ test('Cursor installs and runs flat hook commands and uninstalls only matching e
   const state = JSON.parse(await readFile(join(cursor, 'x2-intake', 'state', 'cursor-install.json'), 'utf8'));
   assert.equal(state.turnsSinceCheck, 1);
 
+  installAlias('renamed-x2');
+  const renamed = await readFile(settings);
+  const renamedConfig = JSON.parse(renamed);
+  const renamedHook = renamedConfig.hooks.beforeSubmitPrompt[1];
+  assert.ok(renamedHook.command.endsWith("'cursor' 'renamed-x2'"));
+  assert.deepEqual(renamedConfig, { ...original, hooks: {
+    beforeSubmitPrompt: [other, renamedHook], stop: [renamedHook], preCompact: [renamedHook]
+  } });
+  installAlias('renamed-x2');
+  assert.deepEqual(await readFile(settings), renamed);
+
   install([...args, '--uninstall'], env);
-  assert.deepEqual(JSON.parse(await readFile(settings, 'utf8')), original);
+  const uninstalled = await readFile(settings);
+  assert.deepEqual(JSON.parse(uninstalled), original);
+  install([...args, '--uninstall'], env);
+  assert.deepEqual(await readFile(settings), uninstalled);
   await assert.rejects(readFile(trigger), { code: 'ENOENT' });
   for (const options of [['--project', root], ['--global', '--url', 'https://x2.example.com']]) {
     const rejected = node(join(here, 'install.mjs'), ['--host', 'cursor', ...options], { env });
