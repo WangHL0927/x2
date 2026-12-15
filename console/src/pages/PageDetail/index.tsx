@@ -48,6 +48,7 @@ import { formatDateTime } from '@/utils/datetime'
 import PageEditor from './PageEditor'
 import PageOutline from './PageOutline'
 import PageTags from './PageTags'
+import { usePageEdits } from './usePageEdits'
 import './style.css'
 import { dialogWidth } from '@/theme'
 
@@ -64,7 +65,6 @@ const PageContent: React.FC<Props> = ({ id }) => {
   const { formatMessage } = useIntl()
   const { sm, lg } = Grid.useBreakpoint()
   const narrow = sm === false
-  const [editing, setEditing] = useState<Page | null>(null)
   const article = useRef<HTMLDivElement>(null)
   const [params] = useSearchParams()
   const navigate = useNavigate()
@@ -108,6 +108,7 @@ const PageContent: React.FC<Props> = ({ id }) => {
     page.status !== 'deleted' &&
     spaces.data?.some(({ access, space }) => access === 'write' && space === page.space)
   const showTasks = canRetract && page?.status === 'active'
+  const edits = usePageEdits(page, Boolean(showTasks))
   const task = useTaskCreation()
   const [correctOpen, setCorrectOpen] = useState(false)
   const [instruction, setInstruction] = useState('')
@@ -337,8 +338,8 @@ const PageContent: React.FC<Props> = ({ id }) => {
               <Button
                 type="primary"
                 icon={narrow ? undefined : <EditOutlined aria-hidden />}
-                disabled={setKind.isPending || retract.isPending}
-                onClick={() => setEditing(page)}
+                disabled={edits.checking || setKind.isPending || retract.isPending}
+                onClick={() => edits.open()}
               >
                 {formatMessage({ id: 'edit.open' })}
               </Button>
@@ -399,12 +400,12 @@ const PageContent: React.FC<Props> = ({ id }) => {
         )
       }
     >
-      {editing && (
+      {edits.editor && (
         <PageEditor
-          initial={editing}
+          {...edits.editor}
           current={page}
           writable={Boolean(showTasks)}
-          close={() => setEditing(null)}
+          close={edits.close}
         />
       )}
       <Modal
@@ -530,6 +531,24 @@ const PageContent: React.FC<Props> = ({ id }) => {
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={16}>
           <div className="app-stack">
+            {showTasks &&
+              !edits.editor &&
+              edits.copies.map((copy) => (
+                <Alert
+                  key={copy.key}
+                  type="info"
+                  showIcon
+                  title={formatMessage(
+                    { id: 'edit.available' },
+                    { date: formatDateTime(new Date(copy.updated)), rev: copy.rev }
+                  )}
+                  action={
+                    <Button size="small" onClick={() => edits.open(copy)}>
+                      {formatMessage({ id: 'edit.keep' })}
+                    </Button>
+                  }
+                />
+              ))}
             {task.variables?.kind === 'correct' && task.isSuccess && (
               <TaskCreated kind={task.variables.kind} id={task.data?.id} />
             )}

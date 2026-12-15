@@ -24,7 +24,11 @@ vi.mock('@umijs/max', async () => ({
 }))
 
 beforeEach(() => vi.stubGlobal('MessageChannel', MessageChannel))
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+})
 
 function renderDetail(url = '/memory/00000000-0000-4000-8000-000000000000') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -149,7 +153,7 @@ it('keeps input on a tags conflict until the user loads the latest tags and expe
   expect(within(container).getByText('他人标签')).toBeTruthy()
 })
 
-function editingFixture(access = 'write', status = 'active') {
+function editingFixture(access = 'write', status = 'active', userId = 'editor') {
   let page = { ...pageAt(1, status), title: 'Original title', body: 'Original text' }
   const published: Record<string, unknown>[] = []
   const conflict = () => {
@@ -158,6 +162,7 @@ function editingFixture(access = 'write', status = 'active') {
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     if (path === '/v1/page/get') return ok(page)
     if (path === '/v1/page/related') return ok({ items: [] })
+    if (path === '/v1/auth/me') return ok({ id: userId, username: 'reader' })
     if (path === '/v1/space/list') return ok({ items: [{ space: 'global', access }], total: 1 })
     if (path !== '/v1/draft/submit') throw new Error(path)
     const change = JSON.parse(String(init.body))
@@ -177,6 +182,106 @@ function editingFixture(access = 'write', status = 'active') {
   renderDetail()
   return { published, conflict }
 }
+
+it('restores an interrupted edit against the latest version without publishing', async () => {
+  const { published, conflict } = editingFixture()
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+  const dialog = within(await screen.findByRole('dialog'))
+  fireEvent.change(dialog.getByRole('textbox', { name: messages['edit.body'] }), {
+    target: { value: 'My unsent text' }
+  })
+  cleanup()
+  conflict()
+  renderDetail()
+  const recovered = within(await screen.findByRole('dialog'))
+  expect(recovered.getByDisplayValue('New title')).toBeTruthy()
+  expect(recovered.getByRole('button', { name: messages['edit.save'] })).toHaveProperty(
+    'disabled',
+    true
+  )
+  fireEvent.click(recovered.getByRole('button', { name: messages['edit.later'] }))
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.keep'] }))
+  const resumed = within(await screen.findByRole('dialog'))
+  const inputTab = resumed.queryByText(messages['edit.input'])
+  if (inputTab) fireEvent.click(inputTab)
+  expect(resumed.getByDisplayValue('My unsent text')).toBeTruthy()
+  fireEvent.click(resumed.getByRole('button', { name: /取\s*消/ }))
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.discard'] }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  cleanup()
+  renderDetail()
+  await screen.findByRole('button', { name: messages['edit.open'] })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('button', { name: messages['edit.keep'] })).toBeNull()
+  expect(published).toEqual([])
+})
+
+it('isolates local changes by user ID and removes them after publication', async () => {
+  editingFixture()
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+  const dialog = within(await screen.findByRole('dialog'))
+  fireEvent.change(dialog.getByRole('textbox', { name: messages['edit.title'] }), {
+    target: { value: 'Private change' }
+  })
+  cleanup()
+  editingFixture('write', 'active', 'other')
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+  expect(await screen.findByDisplayValue('Original title')).toBeTruthy()
+  expect(screen.queryByDisplayValue('Private change')).toBeNull()
+  cleanup()
+  const { published } = editingFixture()
+  await screen.findByDisplayValue('Private change')
+  fireEvent.click(screen.getByRole('button', { name: messages['edit.save'] }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(published).toEqual([expect.objectContaining({ proposed: { title: 'Private change' } })])
+  cleanup()
+  editingFixture()
+  await screen.findByRole('button', { name: messages['edit.open'] })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('button', { name: messages['edit.keep'] })).toBeNull()
+})
+
+it('does not offer an expired copy when revisiting a page', async () => {
+  editingFixture()
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+  const title = await screen.findByRole('textbox', { name: messages['edit.title'] })
+  fireEvent.change(title, { target: { value: 'Old draft' } })
+  await screen.findByRole('button', { name: messages['edit.later'] })
+  cleanup()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 8 * 86400000)
+  try {
+    renderDetail()
+    fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+    expect(await screen.findByDisplayValue('Original title')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: messages['edit.keep'] })).toBeNull()
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('keeps editing and publishing available if local storage is full', async () => {
+  const { published } = editingFixture()
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const storage = window.localStorage
+  vi.stubGlobal('localStorage', {
+    getItem: storage.getItem.bind(storage),
+    setItem() {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+  })
+  try {
+    fireEvent.change(dialog.getByRole('textbox', { name: messages['edit.title'] }), {
+      target: { value: 'Still editable' }
+    })
+    expect(dialog.queryByRole('button', { name: messages['edit.later'] })).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: messages['edit.save'] }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(published).toEqual([expect.objectContaining({ proposed: { title: 'Still editable' } })])
+  } finally {
+    vi.stubGlobal('localStorage', storage)
+  }
+})
 
 it('keeps my text on conflict and preserves a remote title when continuing from the latest revision', async () => {
   const { published, conflict } = editingFixture()

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useIntl } from '@umijs/max'
 import { Alert, App, Button, Flex, Grid, Input, Modal, Segmented, Typography } from 'antd'
-import { memo, useDeferredValue, useEffect, useRef, useState } from 'react'
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError } from '@/api/client'
 import { editPage } from '@/api/pages'
 import type { Page } from '@/api/types'
@@ -10,19 +10,31 @@ import Markdown from '@/components/Markdown'
 import { formatRequestError } from '@/labels'
 import submissionText from '@/locales/zh-CN'
 import { dialogWidth } from '@/theme'
+import { formatDateTime } from '@/utils/datetime'
+import { type Caret, editBackup, type LocalEdit } from '@/utils/localEdits'
 
 const Preview = memo(Markdown)
-type Props = { initial: Page; current?: Page; writable: boolean; close: () => void }
+type Props = {
+  scope?: string
+  restored?: LocalEdit
+  initial: Page
+  current?: Page
+  writable: boolean
+  close: () => void
+}
 type View = 'input' | 'preview' | 'compare'
 
-export default function PageEditor({ initial, current, writable, close }: Props) {
+export default function PageEditor({ scope, restored, initial, current, writable, close }: Props) {
   const { formatMessage: t } = useIntl()
   const { message, modal } = App.useApp()
   const client = useQueryClient()
   const wide = Boolean(Grid.useBreakpoint().lg)
-  const [base, setBase] = useState(initial)
-  const [title, setTitle] = useState(initial.title)
-  const [body, setBody] = useState(initial.body)
+  const caret = useRef<Caret | undefined>(restored?.caret)
+  const [backup] = useState(() => editBackup(scope, restored))
+  const [protectedEdit, setProtectedEdit] = useState(false)
+  const [base, setBase] = useState(() => ({ ...initial, rev: restored?.rev ?? initial.rev }))
+  const [title, setTitle] = useState(restored?.title ?? initial.title)
+  const [body, setBody] = useState(restored?.body ?? initial.body)
   const [view, setView] = useState<View>(wide ? 'preview' : 'input')
   const [refreshing, setRefreshing] = useState(false)
   const request = useRef<{ payload: string; key: string } | null>(null)
@@ -40,15 +52,31 @@ export default function PageEditor({ initial, current, writable, close }: Props)
   const invalid = /\0|[\ud800-\udfff]/u.test(title + body)
   const mode = wide && view === 'input' ? 'preview' : view
 
+  useLayoutEffect(() => {
+    if (!dirty) {
+      backup.clear()
+      setProtectedEdit(false)
+      return
+    }
+    setProtectedEdit(
+      backup.write({
+        rev: base.rev,
+        caret: caret.current,
+        title: changedTitle ? title : undefined,
+        body: changedBody ? body : undefined
+      })
+    )
+  }, [backup, base.rev, dirty, changedTitle, changedBody, title, body])
+
   useEffect(() => {
-    if (!dirty) return
+    if (!dirty || protectedEdit) return
     function warn(e: BeforeUnloadEvent) {
       e.preventDefault()
       e.returnValue = true
     }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+  }, [dirty, protectedEdit])
   useEffect(() => {
     if (stale) setView('compare')
   }, [stale])
@@ -71,6 +99,7 @@ export default function PageEditor({ initial, current, writable, close }: Props)
       return editPage(base, proposed, request.current.key, submissionText['edit.reason'])
     },
     onSuccess: async () => {
+      backup.clear()
       await Promise.all(
         ['page', 'memory', 'drafts', 'status', 'page-related', 'spaces'].map((key) =>
           client.invalidateQueries({ queryKey: [key] })
@@ -111,7 +140,10 @@ export default function PageEditor({ initial, current, writable, close }: Props)
       cancelText: t({ id: 'edit.keep' }),
       okButtonProps: { danger: true },
       autoFocusButton: 'cancel',
-      onOk: close
+      onOk: () => {
+        backup.clear()
+        close()
+      }
     })
   }
   function publish() {
@@ -130,12 +162,35 @@ export default function PageEditor({ initial, current, writable, close }: Props)
     <Modal
       open
       centered
+      afterOpenChange={(open) => {
+        if (!open || !wide || !restored || document.activeElement?.matches('input, textarea'))
+          return
+        const field = restored.caret?.field ?? (restored.body !== undefined ? 'body' : 'title')
+        const input = document.getElementById(`memory-edit-${field}`)
+        if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
+          const offset = restored.caret?.offset ?? input.value.length
+          input.focus()
+          input.setSelectionRange(offset, offset)
+          if (restored.caret) input.scrollTop = restored.caret.scroll
+        }
+      }}
       title={
         <Flex gap="small" align="center" wrap>
           {t({ id: 'edit.open' })}
           <Typography.Text type="secondary">
             {t({ id: 'edit.base' }, { rev: base.rev })}
           </Typography.Text>
+          {dirty && (
+            <Typography.Text role="status" type={protectedEdit ? 'secondary' : 'warning'}>
+              {protectedEdit
+                ? restored &&
+                  title === (restored.title ?? initial.title) &&
+                  body === (restored.body ?? initial.body)
+                  ? t({ id: 'edit.restored' }, { date: formatDateTime(new Date(restored.updated)) })
+                  : t({ id: 'edit.local' })
+                : t({ id: 'edit.unprotected' })}
+            </Typography.Text>
+          )}
         </Flex>
       }
       width={dialogWidth.editor}
@@ -149,6 +204,22 @@ export default function PageEditor({ initial, current, writable, close }: Props)
             {base.kind === 'fragment' ? t({ id: 'edit.promote' }) : t({ id: 'edit.effect' })}
           </Typography.Text>
           <Flex gap="small" className="ms-auto">
+            {dirty && protectedEdit && (
+              <Button
+                type="link"
+                disabled={save.isPending}
+                onClick={() => {
+                  try {
+                    backup.pause()
+                    close()
+                  } catch {
+                    setProtectedEdit(false)
+                  }
+                }}
+              >
+                {t({ id: 'edit.later' })}
+              </Button>
+            )}
             <Button disabled={save.isPending} onClick={cancel}>
               {t({ id: 'edit.cancel' })}
             </Button>
@@ -205,7 +276,7 @@ export default function PageEditor({ initial, current, writable, close }: Props)
             title={apiError ? formatRequestError(apiError, t) : t({ id: 'edit.unknown' })}
           />
         ) : (
-          base.rev !== initial.rev && (
+          base.rev !== (restored?.rev ?? initial.rev) && (
             <Alert type="info" showIcon title={t({ id: 'edit.merged' })} />
           )
         )}
@@ -216,7 +287,14 @@ export default function PageEditor({ initial, current, writable, close }: Props)
           disabled={save.isPending}
           aria-invalid={titleError}
           status={titleError ? 'error' : undefined}
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={({ target }) => {
+            caret.current = {
+              field: 'title',
+              offset: target.selectionStart ?? target.value.length,
+              scroll: 0
+            }
+            setTitle(target.value)
+          }}
         />
         {(titleError || bodyError || invalid) && (
           <Alert
@@ -252,7 +330,14 @@ export default function PageEditor({ initial, current, writable, close }: Props)
               aria-label={label}
               value={body}
               disabled={save.isPending}
-              onChange={(event) => setBody(event.target.value)}
+              onChange={({ target }) => {
+                caret.current = {
+                  field: 'body',
+                  offset: target.selectionStart,
+                  scroll: target.scrollTop
+                }
+                setBody(target.value)
+              }}
             />
           )}
           {mode !== 'input' && (
