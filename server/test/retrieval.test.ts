@@ -118,6 +118,48 @@ test('检索', async t => {
   }
 });
 
+test('identifier lookup finds current text only and ranks it above semantic matches', async t => {
+  mockModels(t);
+  const f = await retrievalFixture(t);
+  const sha = 'a17b9c2' + 'e'.repeat(33);
+  const body = 'intro '.repeat(60) + '修复 ' + sha + '，见 #417，错误码 ERR-1024。';
+  const id = await f.seed('Release notes', { body });
+  const noise = await f.seed('Release examples', { body: 'xa17b9c2 #4170 repo#417 ERR-10240' });
+  await f.seed('Private', { body, space: f.hidden });
+  await f.seed('Old', { body, status: 'archived' });
+  await f.chunks(noise, embeddingVector(1));
+  await f.chunks(id, embeddingVector(0, 1));
+  for (const q of ['A17B9C2', sha, '#417', 'ERR-1024']) {
+    const { hits } = await f.mcp('query', { q });
+    assert.deepEqual(hits.map((hit: { id: string }) => hit.id), [id]);
+    assert.ok(hits[0].snippet.includes(sha));
+  }
+  const product = await f.mcp('query', { q: 'product18' });
+  assert.equal(product.hits[0].id, noise);
+  const { hits } = await f.result('memory/query', { q: 'release a17b9c2' });
+  assert.deepEqual(hits.map((hit: { id: string }) => hit.id), [id, noise]);
+  assert.ok(hits[0].snippet.includes(sha));
+});
+
+test('agent project hint keeps shared rules pinned and leaves other projects searchable', async t => {
+  const f = await retrievalFixture(t, { configureModels: false });
+  const here = await f.createProject('alpha');
+  const other = await f.createProject('beta');
+  const local = await f.seed('Release policy', { kind: 'rule' });
+  const shared = await f.seed('Release safety', { kind: 'rule' });
+  const foreign = await f.seed('Release instructions', { kind: 'rule' });
+  await f.db.query(`insert into page_project (page_id, project_id)
+    values ($1, $2), ($1, $3), ($4, $3), ($5, (select id from project where is_default))`,
+  [local, here, other, foreign, shared]);
+  const scoped = await f.mcp('query', { q: 'release', project: 'Alpha' });
+  assert.deepEqual(scoped.pinned.map((hit: { id: string }) => hit.id), [local, shared]);
+  assert.deepEqual(scoped.hits.map((hit: { id: string }) => hit.id), [foreign]);
+  const unscoped = await f.mcp('query', { q: 'release' });
+  assert.equal(unscoped.pinned.length, 3);
+  assert.deepEqual((await f.mcp('query', { q: 'release', project: 'renamed' })).pinned, unscoped.pinned);
+  assert.equal((await f.post('memory/query', { q: 'release', project: 'renamed' })).json().details.reason, 'unknown_project');
+});
+
 test('search separates up to three matching pinned pages and keeps remaining matches in hits', async t => {
   const f = await retrievalFixture(t, { configureModels: false });
   const matchingRules = await Promise.all(Array.from({ length: 5 }, (_, i) =>

@@ -19,7 +19,7 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 
 const tools = {
   query: {
-    description: 'Search or list memory pages. When a search matches pinned pages, they are returned separately in `pinned` (at most 3): each is the most important page on its topic, holding a settled decision, preference or convention. Read every pinned page before acting on the topic and follow it; raise any conflict with the user instead of silently deviating. `hits` holds the other matches.',
+    description: 'Search or list memory pages. For exact lookup, pass a bare commit hash, issue number like #417 or error code like ERR-1024 in `q`. Supply `project` when known to prioritize that project and limit `pinned` to its rules and shared rules. Searches without `kind` return up to three such rules in `pinned`. Read and follow every page in `pinned` before acting on its topic. Raise conflicts with the user. Other matches, including rules from other projects, appear in `hits`.',
     schema: queryInput, run: query
   },
   read: {

@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { spaceName, access, spaceAccessSql } from '../access/index.ts';
 import type { Access } from '../access/index.ts';
 import { submitterJoins, submitterRef } from '../access/index.ts';
-import { projectByName } from '../catalog/index.ts';
+import { findProjectByName, projectByName } from '../catalog/index.ts';
 import type { Context, PrincipalRef } from '../access/index.ts';
 import type { Database } from '../shared/index.ts';
 import { ApiError, notFound } from '../shared/index.ts';
@@ -75,12 +75,15 @@ const originSql = `case
     'submitter', ${submitterRef})
   else '{"kind":"hidden"}'::jsonb end`;
 
-function snippet(body: string, terms: string[]) {
-  const lower = body.toLowerCase();
-  const positions = terms.map(term => lower.indexOf(term.toLowerCase())).filter(index => index >= 0);
-  const at = positions.length ? Math.min(...positions) : 0;
+function snippet(body: string, terms: string[], exactAt: number) {
+  let at = Math.max(0, exactAt - 1);
+  if (exactAt <= 0 && terms.length) {
+    const lower = body.toLowerCase();
+    const positions = terms.map(term => lower.indexOf(term.toLowerCase())).filter(index => index >= 0);
+    if (positions.length) at = Array.from(body.slice(0, Math.min(...positions))).length;
+  }
   const chars = Array.from(body);
-  const start = Math.max(0, Array.from(body.slice(0, at)).length - 60);
+  const start = Math.max(0, at - 60);
   return (start ? '…' : '') + chars.slice(start, start + 240).join('')
     + (chars.length > start + 240 ? '…' : '');
 }
@@ -88,6 +91,7 @@ function snippet(body: string, terms: string[]) {
 type MatchRoute = 'keyword' | 'vector';
 type Hit = Pick<Page, 'id' | 'rev' | 'space_id' | 'title' | 'body' | 'kind' | 'updated_at' | 'tags'> & {
   projects: string[];
+  exact_at: number;
   matched_by: MatchRoute[];
   similarity: number | null;
   chunk_text: string | null;
@@ -107,31 +111,62 @@ export function queryTerms(text: string) {
   return [...new Set([key, ...jieba.cut(key).map(textKey)].filter(term => /[\p{L}\p{N}]/u.test(term)))];
 }
 
+const shortCommit = /^[a-f0-9]{7,39}$/;
+const identifierFormats = [
+  shortCommit, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/,
+  /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/,
+  /^#\d{1,12}$/, /^[a-z][a-z0-9_]*[-_]\d+$/, /^e\d{3,}$/,
+  /^(?=.*\d{3})(?=.*\d[a-z])[a-z0-9]{8,}$/
+];
+
+// Only literal ASCII identifiers enter the database pattern. Never strip a repository from repo#123.
+function identifierQuery(key: string) {
+  const tokens = key.match(/(?<![a-z0-9_#-])(?:#\d+|[a-z0-9][a-z0-9_-]{2,63})(?![a-z0-9_-])/g) ?? [];
+  const ids = [...new Set(tokens.filter(token => identifierFormats.some(format => format.test(token))))];
+  if (!ids.length) return;
+  const alternatives = ids.map(id => shortCommit.test(id) ? `${id}(?:[a-f0-9]{${40 - id.length}})?` : id);
+  const pattern = `(?<![a-z0-9_#-])(?:${alternatives.join('|')})(?![a-z0-9_-])`;
+  // A bare number can also be a date or an ordinary search term.
+  return { pattern, only: ids.includes(key) && !/^\d+$/.test(key) };
+}
+
 async function searchMatches(db: Database, spaceIds: string[],
   input: Omit<z.infer<typeof memoryQueryInput>, 'spaces' | 'project' | 'q'>,
   projectId: string | null, mode: 'memory' | 'review' | 'httpUser' | 'httpAgent', terms: string[], titleQuery: string,
   embedding: Embedding, vector: number[] | null, browse: boolean, excludeIds: string[] = [], readableSpaceIds = spaceIds,
-  coldWindow?: ReturnType<typeof coldPageWindow>) {
+  options: { coldWindow?: ReturnType<typeof coldPageWindow>; identifier?: string; pinning?: boolean } = {}) {
+  const { coldWindow, identifier, pinning } = options;
   const related = mode === 'review';
   const http = mode === 'httpUser' || mode === 'httpAgent';
   const visible = `p.space_id = any($1::uuid[]) and p.status = 'active'
     and p.id <> all($6::uuid[]) and ($8::text is null or p.kind = $8)
     ${input.project_only ? `and ${projectMatch}` : ''}
+    ${pinning && projectId && !input.project_only ? `and (${projectMatch} or not exists (
+      select from page_project pp join project pr on pr.id = pp.project_id
+      where pp.page_id = p.id and not pr.is_default
+    ))` : ''}
     ${input.has_negative_feedback ? `and ${hasNegativeFeedback}` : ''}
     ${input.needs_review ? `and ${needsReview}` : ''}
-    ${coldWindow ? `and ${coldPagePredicate('p', '$14', '$15')}` : ''}
+    ${coldWindow ? `and ${coldPagePredicate('p', '$15', '$16')}` : ''}
     ${input.untagged ? `and ${untaggedPagePredicate('p')}` : ''}`;
   const orderFields = input.sort === 'updated' ? ['updated_at desc', 'id']
-    : ['in_project desc', 'score desc', 'updated_at desc', 'id'];
+    : ['exact_match desc', 'in_project desc', 'score desc', 'updated_at desc', 'id'];
   const inProject = input.project_only ? 'true' : projectMatch;
 
+  // exact_at is a one-based body position, -1 for title/tag only, or 0 for no identifier match.
   const result = await db.query<{ total: number } & (Hit | { id: null })>(`
     with eligible as (
-      select p.id, p.tags, p.title_key, p.updated_at, ${inProject} as in_project, p.embedding_model
+      select p.id, p.tags, p.title_key, p.updated_at, ${inProject} as in_project, p.embedding_model,
+        case when $13::text is null then 0
+          else coalesce(nullif(regexp_instr(p.body, $13, 1, 1, 0, 'i'), 0),
+            case when p.title_key ~* $13 or array_to_string(p.tags, ' ') ~* $13 then -1 else 0 end)
+        end as exact_at
       from page p where ${visible}
     ),
     keyword as (
-      select p.id, matches.term_count, row_number() over (order by matches.score desc, p.updated_at desc, p.id) as rank
+      select p.id, matches.term_count, row_number() over (
+        order by (p.exact_at <> 0) desc, matches.score desc nulls last, p.updated_at desc, p.id
+      ) as rank
       from eligible p cross join lateral (
         select sum(score) as score, count(*) as term_count from (
           select (case when term = any(p.tags) then 3 else 0 end)
@@ -139,7 +174,7 @@ async function searchMatches(db: Database, spaceIds: string[],
               then 1 else 0 end) as score
           from unnest($2::text[]) as term
         ) scores where score > 0
-      ) matches where matches.term_count > 0
+      ) matches where p.exact_at <> 0 or matches.term_count > 0
       order by rank limit 50
     ),
     vector as (
@@ -160,16 +195,16 @@ async function searchMatches(db: Database, spaceIds: string[],
       from keyword k full join vector v using (id)
     ),
     candidates as (
-      select e.id, e.in_project, e.updated_at, m.score, coalesce(m.matched_by, '{}'::text[]) as matched_by,
+      select e.id, e.in_project, e.updated_at, e.exact_at, e.exact_at <> 0 as exact_match, m.score, coalesce(m.matched_by, '{}'::text[]) as matched_by,
         m.ordinal, m.similarity
       from eligible e left join matched m on m.id = e.id
       where $11 or (m.id is not null ${related ? '' : `and (
-        m.similarity is not null or $3::public.vector is null or e.embedding_model is distinct from $9
+        e.exact_at <> 0 or m.similarity is not null or $3::public.vector is null or e.embedding_model is distinct from $9
           or m.term_count >= least(2, cardinality($2::text[]))
       )`})
     )
     select tally.total, p.id, p.rev, p.space_id, p.title, p.body, p.tags,
-      p.kind, p.updated_at, batch.matched_by, batch.similarity, c.text as chunk_text, c.heading_path as chunk_heading,
+      p.kind, p.updated_at, batch.exact_at, batch.matched_by, batch.similarity, c.text as chunk_text, c.heading_path as chunk_heading,
       ${pageProjects} as projects
       ${related ? `, (select row_to_json(m) from (select ${pageManifestColumns}) m) as manifest,
         case when ${draftVisible} then d.source_type end as source_type,
@@ -181,7 +216,7 @@ async function searchMatches(db: Database, spaceIds: string[],
         case when p.rev = 1 then 'created' else 'updated' end as change,
         (select count(*)::int from page absorbed
           where absorbed.status = 'archived' and absorbed.superseded_by = p.id
-            and absorbed.space_id = any($13::uuid[])) as absorbed_count` : ''}
+            and absorbed.space_id = any($14::uuid[])) as absorbed_count` : ''}
     from (select count(*)::int as total from candidates) tally
     left join (
       select * from candidates order by ${orderFields.join(', ')} limit $4 offset $5
@@ -192,7 +227,7 @@ async function searchMatches(db: Database, spaceIds: string[],
     ${related ? visibleDrafts('$1') : ''}
     order by ${orderFields.map(field => 'batch.' + field).join(', ')}`,
   [spaceIds, terms, vector && JSON.stringify(vector), input.rows, (input.page - 1) * input.rows,
-    excludeIds, projectId, input.kind ?? null, embedding.modelLabel, embedding.minSimilarity, browse, titleQuery,
+    excludeIds, projectId, input.kind ?? null, embedding.modelLabel, embedding.minSimilarity, browse, titleQuery, identifier ?? null,
     ...(http ? [readableSpaceIds] : []), ...(coldWindow ?? [])]);
 
   const hits = result.filter(row => row.id !== null).map(({ total, ...hit }) => hit);
@@ -220,15 +255,17 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
   const coldWindow = input.cold ? coldPageWindow(new Date()) : undefined;
   const rights = await access(db, actor);
   const selected = rights.spaces.filter(space => input.spaces === undefined || input.spaces.includes(space.space));
-  const projectId = input.project ? (await projectByName(db, rights.tenant_id, input.project)).id : null;
+  const lookup = http ? projectByName : findProjectByName;
+  const projectId = input.project ? (await lookup(db, rights.tenant_id, input.project))?.id ?? null : null;
   const spaceIds = selected.map(space => space.id);
   const embedding = ctx.embedding ?? await loadEmbedding(db, rights.tenant_id);
-  const terms = queryTerms(input.q);
   const key = textKey(input.q);
+  const identifier = identifierQuery(key);
+  const terms = identifier?.only ? [] : queryTerms(input.q);
   const browse = key === '';
   let vector: number[] | null = null;
   let degraded: boolean | null = null;
-  if (!browse) {
+  if (!browse && !identifier?.only) {
     try {
       [vector] = await embedding.embed([input.q], signal, undefined, ctx.runBudget, 1);
       degraded = false;
@@ -238,11 +275,12 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
     }
   }
   const mode = !http ? 'memory' : actor.principal_type === 'user' ? 'httpUser' : 'httpAgent';
+  const options = { coldWindow, identifier: identifier?.pattern };
   const pinned = browse || input.kind ? [] : (await searchMatches(db, spaceIds,
     { ...input, kind: 'rule', rows: 3, page: 1 }, projectId, mode,
-    terms, key, embedding, vector, browse, [], rights.read_space_ids, coldWindow)).hits;
+    terms, key, embedding, vector, browse, [], rights.read_space_ids, { ...options, pinning: true })).hits;
   const { hits, total } = await searchMatches(db, spaceIds, input, projectId, mode,
-    terms, key, embedding, vector, browse, pinned.map(hit => hit.id), rights.read_space_ids, coldWindow);
+    terms, key, embedding, vector, browse, pinned.map(hit => hit.id), rights.read_space_ids, options);
   const spaceNames = new Map(selected.map(space => [space.id, space.space]));
   const mapHit = (hit: Hit) => queryHit(hit, spaceNames.get(hit.space_id)!, terms);
   const metadata = { request_id: ctx.request_id, ...(degraded && { degraded }), ...(browse && { browse: true as const }) };
@@ -258,10 +296,10 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
 }
 
 function queryHit(hit: Hit, space: string, terms: string[]) {
-  const { space_id, body, chunk_text, chunk_heading, matched_by, similarity, ...fields } = hit;
+  const { space_id, body, exact_at, chunk_text, chunk_heading, matched_by, similarity, ...fields } = hit;
   const vectorHit = matched_by.includes('vector');
-  return { ...fields, space, snippet: snippet(chunk_text ?? body, vectorHit ? [] : terms),
-    ...(chunk_heading !== null && { snippet_heading: chunk_heading }) };
+  return { ...fields, space, snippet: snippet(exact_at > 0 ? body : chunk_text ?? body, vectorHit ? [] : terms, exact_at),
+    ...(exact_at <= 0 && chunk_heading !== null && { snippet_heading: chunk_heading }) };
 }
 
 const readLimit = 100000;

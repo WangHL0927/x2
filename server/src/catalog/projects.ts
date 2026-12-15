@@ -13,8 +13,13 @@ async function rows<T extends Record<string, unknown>>(db: Db, sql: string, para
   return 'one' in db ? db.query<T>(sql, params) : (await db.query<T>(sql, params)).rows;
 }
 
-export async function projectByName(db: Db, tenant: string, name: string, field = 'project') {
+export async function findProjectByName(db: Db, tenant: string, name: string) {
   const [project] = await rows<Project>(db, 'select id, name from project where tenant_id = $1 and name = $2', [tenant, name]);
+  return project ?? null;
+}
+
+export async function projectByName(db: Db, tenant: string, name: string, field = 'project') {
+  const project = await findProjectByName(db, tenant, name);
   if (!project) throw invalidField(field, 'Project does not exist', 'unknown_project');
   return project;
 }

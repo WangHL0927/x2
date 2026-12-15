@@ -3,13 +3,13 @@ import { idInput, kind, nameInput, offset, pageNumber, rev, spaceInput, text, uu
 
 export const queryInput = z.object({
   q: z.string().max(512).refine(value => value.isWellFormed() && !value.includes('\0')).default(''),
+  project: nameInput.optional().describe('Known project name. Prefer its pages and keep rules specific to other projects in hits instead of pinned. Omit when unsure.'),
   spaces: z.array(spaceInput).max(100).optional(),
   kind: kind.optional(),
   rows: z.number().int().min(1).max(50).default(5)
 });
 
 export const memoryQueryInput = queryInput.extend({
-  project: nameInput.optional(),
   page: pageNumber,
   sort: z.literal('updated').optional(),
   has_negative_feedback: z.boolean().optional(),
