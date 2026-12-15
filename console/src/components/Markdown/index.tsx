@@ -57,7 +57,7 @@ const Markdown: React.FC<{
   title: string
   withToc?: boolean
   preview?: boolean
-  linkMemory?: boolean
+  linkMemory?: boolean | ((id: string) => string)
 }> = ({ body, title, withToc, linkMemory, preview }) => (
   <article className="app-markdown">
     <ReactMarkdown
@@ -77,12 +77,18 @@ const Markdown: React.FC<{
           ? { a: ({ children }) => <span>{children}</span>, img: ({ alt }) => <span>{alt}</span> }
           : linkMemory
             ? {
-                a: ({ node: _node, href, ...props }) =>
-                  href?.startsWith('/memory/') ? (
-                    <MemoryLink to={href} {...props} />
-                  ) : (
-                    <a href={href} {...props} />
-                  )
+                a: ({ node: _node, href, ...props }) => {
+                  if (typeof linkMemory === 'function') {
+                    const target =
+                      /^\/memory\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.exec(
+                        href ?? ''
+                      )?.[1]
+                    if (target) return <Link to={linkMemory(target)} {...props} />
+                  } else if (href?.startsWith('/memory/')) {
+                    return <MemoryLink to={href} {...props} />
+                  }
+                  return <a href={href} {...props} />
+                }
               }
             : undefined
       }

@@ -24,7 +24,7 @@ import {
 import { useRef, useState } from 'react'
 import { conversationByDraft } from '@/api/agent'
 import { useSpaces } from '@/api/catalog'
-import { ApiError, post } from '@/api/client'
+import { ApiError } from '@/api/client'
 import {
   confirmPageReview,
   getPage,
@@ -34,7 +34,7 @@ import {
 } from '@/api/pages'
 import { getSession } from '@/api/session'
 import { useTaskCreation } from '@/api/tasks'
-import type { Page, QualityFeedbackType, RelatedPage, ReviewSnapshot } from '@/api/types'
+import type { Page, QualityFeedbackType, ReviewSnapshot } from '@/api/types'
 import ConsolePage from '@/components/ConsolePage'
 import Exception from '@/components/Exception'
 import KindTag from '@/components/KindTag'
@@ -48,6 +48,7 @@ import { formatDateTime } from '@/utils/datetime'
 import PageEditor from './PageEditor'
 import PageOutline from './PageOutline'
 import PageTags from './PageTags'
+import RelatedMemories, { readingPath } from './RelatedMemories'
 import { usePageEdits } from './usePageEdits'
 import './style.css'
 import { dialogWidth } from '@/theme'
@@ -92,14 +93,10 @@ const PageContent: React.FC<Props> = ({ id }) => {
     queryKey: ['draft-conversation', draftId],
     queryFn: draftId ? ({ signal }) => conversationByDraft(draftId, signal) : skipToken
   })
-  const related = useQuery({
-    queryKey: ['page-related', id, page?.rev],
-    enabled: Boolean(page && page.status !== 'deleted'),
-    queryFn: ({ signal }) =>
-      post<{ items: RelatedPage[] }>('/page/related', { id }, signal).then(
-        ({ result }) => result.items
-      )
-  })
+  const path = readingPath(id, params)
+  const related = page && page.status !== 'deleted' && !current.error && (
+    <RelatedMemories page={page} link={path.link} desktop={Boolean(lg)} />
+  )
   const spaces = useSpaces()
   const canRetract =
     !current.isError &&
@@ -340,6 +337,18 @@ const PageContent: React.FC<Props> = ({ id }) => {
               </Link>
             )
           },
+          ...(path.start
+            ? [{ title: <Link to={path.start}>{formatMessage({ id: 'page.readingStart' })}</Link> }]
+            : []),
+          ...(path.previous
+            ? [
+                {
+                  title: (
+                    <Link to={path.previous}>{formatMessage({ id: 'page.previousPage' })}</Link>
+                  )
+                }
+              ]
+            : []),
           { title }
         ]
       }}
@@ -589,7 +598,7 @@ const PageContent: React.FC<Props> = ({ id }) => {
                   page.superseded_by.status === 'deleted' ? (
                     formatMessage({ id: 'task.supersededDeleted' })
                   ) : (
-                    <Link to={`/memory/${page.superseded_by.id}`}>
+                    <Link to={path.link(page.superseded_by.id)}>
                       {formatMessage(
                         { id: 'task.superseded' },
                         { target: page.superseded_by.title }
@@ -663,7 +672,12 @@ const PageContent: React.FC<Props> = ({ id }) => {
                   <Flex vertical gap="middle">
                     {!lg && <PageOutline key={page.rev} article={article} compact />}
                     <div ref={article}>
-                      <Markdown body={page.body} title={page.title} withToc />
+                      <Markdown
+                        body={page.body}
+                        title={page.title}
+                        withToc
+                        linkMemory={path.link}
+                      />
                     </div>
                     {page.status === 'active' && (
                       <Link
@@ -678,19 +692,7 @@ const PageContent: React.FC<Props> = ({ id }) => {
                     )}
                   </Flex>
                 </Card>
-                {Boolean(related.data?.length) && (
-                  <Card variant="borderless" title={formatMessage({ id: 'page.related' })}>
-                    <ul className="app-results">
-                      {related.data?.map(({ id, title }) => (
-                        <li key={id}>
-                          <Link to={`/memory/${id}${params.size ? `?${params}` : ''}`}>
-                            {title}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </Card>
-                )}
+                {!lg && related}
               </>
             )}
           </div>
@@ -699,6 +701,7 @@ const PageContent: React.FC<Props> = ({ id }) => {
           <Col xs={24} lg={8} className="memory-detail-side">
             <div className="app-stack">
               {lg && <PageOutline key={page.rev} article={article} />}
+              {lg && related}
               <Card
                 size="small"
                 variant="borderless"

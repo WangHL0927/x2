@@ -19,6 +19,8 @@ export const memoryQueryInput = queryInput.extend({
   project_only: z.boolean().optional()
 }).refine(input => !input.project_only || input.project, { path: ['project'], message: 'Specify a project to filter by it' });
 
+export const relatedInput = idInput.extend({ include_reason: z.boolean().optional() });
+
 export const readInput = idInput.extend({ offset: offset.default(0), rev: rev.optional() });
 
 export const feedbackRequestIdPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';

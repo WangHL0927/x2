@@ -23,29 +23,11 @@
 .memory-selection {
   padding: var(--ant-padding-xs) var(--ant-padding);
 }
-.memory-reader-body,
 .memory-result-list {
   overflow: auto;
   min-height: 0;
   flex: 1;
   scrollbar-gutter: stable;
-}
-.memory-reader-body {
-  padding: var(--ant-padding-lg);
-  overflow-wrap: anywhere;
-}
-.memory-reader-body:focus-visible {
-  outline: 2px solid var(--ant-color-primary);
-  outline-offset: -3px;
-}
-.memory-reader-title {
-  font-size: var(--ant-font-size-heading-3);
-  line-height: 1.35;
-  font-weight: var(--ant-font-weight-strong);
-  margin: 0 0 var(--ant-margin-sm);
-}
-.memory-reader-body .app-markdown {
-  --app-reading-width: 78ch;
 }
 .memory-group {
   padding: var(--ant-padding-xs) var(--ant-padding);
@@ -104,12 +86,6 @@
 .memory-entry .app-memory-title:focus-visible {
   outline: none;
 }
-.memory-reader-body .memory-reader-tag {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
 .memory-match,
 .app-memory-summary mark {
   background: var(--ant-color-warning-bg-hover);

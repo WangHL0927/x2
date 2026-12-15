@@ -2,9 +2,9 @@ import { useIntl } from '@umijs/max'
 import { Flex, Modal, Select, Tag, Typography } from 'antd'
 import { useState } from 'react'
 import type { Hit } from '@/api/types'
+import PagePreview from '@/components/PagePreview'
 import { TaskError } from '@/components/TaskNotice'
 import { formatSpace } from '@/labels'
-import { Contents } from './ReadingPane'
 
 type Props = {
   hits: Hit[]
@@ -98,7 +98,7 @@ export default function ConsolidationReview({
                   // biome-ignore lint/a11y/noNoninteractiveTabindex: allow keyboard scrolling of either independent preview.
                   tabIndex={0}
                 >
-                  <Contents hit={hit} />
+                  <PagePreview hit={hit} />
                 </section>
               </div>
             )

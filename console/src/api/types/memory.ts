@@ -72,4 +72,7 @@ export type Page = Content &
     next_offset: number | null
   }
 
-export type RelatedPage = Pick<Hit, 'id' | 'title'>
+export type RelatedPage = Pick<Hit, 'id' | 'title'> & {
+  reason?: 'reference' | 'tag' | 'project'
+  shared_tag_count?: number
+}

@@ -101,7 +101,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 | `POST /memory/query` | [查询参数](#记忆查询与读取) | 按空间检索 |
 | `POST /page/get` | `{id, offset?, rev?}` | 按 ID 读取当前页，支持按字符续读 |
 | `POST /page/review/confirm` | `{id, snapshot}` | 用户。确认当前页无需改动，返回[复核状态](#页面复核) |
-| `POST /page/related` | `{id}` | 返回最多 5 条调用者可见的相关记忆 |
+| `POST /page/related` | `{id, include_reason?}` | 返回最多 5 条调用者可见的相关记忆 |
 | `POST /page/tags/set` | `{id, tags, locked?, expected: {tags, tags_locked}}` | 用户主体。要求页面有效且所在空间可写。返回 `{tags, tags_locked}` |
 | `POST /space/list` | `{page?, rows?}` | 每项为 `{id, space, access, page_count}`。页数含归档页，排除已删除页 |
 | `POST /draft/submit` | [草稿提交字段](#草稿提交与审核) | 提交草稿，返回 `{draft_id}` |
@@ -213,7 +213,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 - 被并入页按 ID 读取时返回自己的归档内容与版本。若调用者能看到并入目标，REST 和 MCP 均附 `superseded_by: {id, title, status}`。目标已删除时附 `{id, status: "deleted"}`，不带标题。
 - `origin` 为 `{kind: "draft", draft_id, submitter}`、`{kind: "hidden"}` 或 `{kind: "system"}`。关联草稿及其原草稿均可见时才显示草稿身份和来源。`submitter` 为 `{type, id, name}`。正式页没有关联草稿时标为系统写入。REST 另给 `evidence_snippet`：来源草稿证据里第一条非空摘录，没有时为 null。
 - `feedback` 按当前版本和类型计数，`noted_quality_feedback` 是当前版本带说明的质量反馈条数。console 的 `recalls_30d` 按租户和页面汇总最近 30 个 UTC 自然日（含今天）的 `page_recalls`，无记录时为 0。
-- `/page/related` 返回 `{items: [{id, title}]}`。候选为调用者可见的有效页，排除当前页。先选标题在正文中出现的页（`reference`，标题至少 4 个字符，忽略大小写），再按共享标签数选页（`tag`），最后选共享项目的页（`project`）。同优先级按更新时间倒序、ID 升序排列。
+- `/page/related` 默认返回 `{items: [{id, title}]}`。传入 `include_reason: true` 时每项附最高优先级的 `reason`，其中 `tag` 另附共同标签数量 `shared_tag_count`。候选为调用者可见的有效页，排除当前页。先选标题在正文中出现的页（`reference`，标题至少 4 个字符，忽略大小写），再按共享标签数选页（`tag`），最后选共享项目的页（`project`）。同优先级按更新时间倒序、ID 升序排列。
 - query 与 read 异步写入访问日志。query 日志原样保存 `q`，并记录实际返回的 ID、版本和命中数。单独按 `kind` 筛选仍可归属。`project_only`、`has_negative_feedback`、`needs_review`、`cold` 或 `untagged` 为真时跳过记录。
 
 ### 页面复核

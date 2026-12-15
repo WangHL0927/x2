@@ -8,14 +8,14 @@ import { projectByName } from '../catalog/index.ts';
 import type { Context, PrincipalRef } from '../access/index.ts';
 import type { Database } from '../shared/index.ts';
 import { ApiError, notFound } from '../shared/index.ts';
-import { idInput, parse } from '../shared/index.ts';
+import { parse } from '../shared/index.ts';
 import type { Kind } from '../shared/index.ts';
 import { loadEmbedding, EmbeddingError } from '../ai/index.ts';
 import type { Embedding } from '../ai/index.ts';
 import { enqueueTask } from '../tasks/index.ts';
 import { textKey } from '../shared/index.ts';
 import { events } from '../shared/index.ts';
-import { feedbackBatchInput, feedbackItemInput, feedbackRequestIdPattern, memoryQueryInput, queryInput, readInput } from './inputs.ts';
+import { feedbackBatchInput, feedbackItemInput, feedbackRequestIdPattern, memoryQueryInput, queryInput, readInput, relatedInput } from './inputs.ts';
 import { hasNegativeFeedback, needsReview, pageReviewState, qualityTypes, queryWhitespace } from '../shared/index.ts';
 import { coldPagePredicate, coldPageWindow, untaggedPagePredicate } from '../shared/index.ts';
 
@@ -327,7 +327,7 @@ export async function read(ctx: Context, raw: unknown) {
 }
 
 export async function relatedPages({ db, actor }: Context, raw: unknown) {
-  const { id } = parse(idInput, raw);
+  const { id, include_reason } = parse(relatedInput, raw);
   const rights = await access(db, actor);
   const result = await db.one<{ items: unknown[] }>(`
     with origin as (
@@ -348,9 +348,13 @@ export async function relatedPages({ db, actor }: Context, raw: unknown) {
       from matches where referenced or shared_tags > 0 or same_project
       order by priority, tag_rank desc, updated_at desc, id limit 5
     )
-    select coalesce((select jsonb_agg(jsonb_build_object('id', id, 'title', title)
+    select coalesce((select jsonb_agg(jsonb_build_object('id', id, 'title', title) ||
+      case when $3 then jsonb_build_object('reason', case priority
+        when 1 then 'reference' when 2 then 'tag' else 'project' end) ||
+        case when priority = 2 then jsonb_build_object('shared_tag_count', tag_rank) else '{}'::jsonb end
+      else '{}'::jsonb end
       order by priority, tag_rank desc, updated_at desc, id) from ranked), '[]') as items
-    from origin`, [id, rights.read_space_ids]);
+    from origin`, [id, rights.read_space_ids, include_reason ?? false]);
   return result ?? notFound();
 }
 

@@ -1,6 +1,12 @@
 export default {
   'memory.changeCreated': 'Created',
   'memory.changeUpdated': 'Updated',
+  'page.reference': 'Mentioned in text',
+  'page.sharedTags': 'Shared tags · {count}',
+  'page.sameProject': 'Same project',
+  'page.previewRelated': 'Preview “{title}”',
+  'page.previousPage': 'Previous page',
+  'page.readingStart': 'Reading start',
   'page.related': 'Related memory',
   'status.needsReview': 'Flagged for review: {count}',
   'draft.timestamps': 'Submitted / decided at',

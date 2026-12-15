@@ -1,6 +1,12 @@
 export default {
   'memory.changeCreated': '新增',
   'memory.changeUpdated': '更新',
+  'page.reference': '正文提及',
+  'page.sharedTags': '{count} 个共同标签',
+  'page.sameProject': '同一项目',
+  'page.previewRelated': '预览《{title}》',
+  'page.previousPage': '返回上一篇',
+  'page.readingStart': '回到阅读起点',
   'page.related': '相关记忆',
   'status.needsReview': '待复核 {count}',
   'draft.timestamps': '提交 / 裁决时间',

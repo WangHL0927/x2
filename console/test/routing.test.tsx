@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { AppContext } from '@umijs/renderer-react/dist/appContext'
 import { createClientRoutes } from '@umijs/renderer-react/dist/routes'
-import { App, ConfigProvider } from 'antd'
+import { App, ConfigProvider, Grid } from 'antd'
 import type { MemoryHistory } from 'history'
 import { useEffect, useState } from 'react'
 import { MemoryRouter, Outlet, useLocation, useRoutes } from 'react-router-dom'
@@ -1637,4 +1637,57 @@ it('queries just the selected worker and keeps the time range when clearing it',
   await screen.findByText(messages['status.worker.review'])
   fireEvent.click(screen.getByRole('button', { name: messages['log.allWorkers'] }))
   await screen.findByText(messages['status.worker.index'])
+})
+
+it('previews a related page without leaving the article and returns through the reading path to the original search', async () => {
+  const bp = vi.spyOn(Grid, 'useBreakpoint').mockReturnValue({ lg: true, md: true, sm: true })
+  try {
+    const second = '00000000-0000-4000-8000-000000000002'
+    const third = '00000000-0000-4000-8000-000000000003'
+    const from = new URLSearchParams({ q: 'release', preview: id }).toString()
+    const start = `/memory/${id}?${new URLSearchParams({ from })}`
+    const secondPath = `/memory/${second}?${new URLSearchParams({ from, via: id })}`
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      const input = JSON.parse(String(init.body))
+      if (path === '/v1/page/get')
+        return envelope({
+          ...page,
+          id: input.id,
+          title: `Title ${input.id}`,
+          body: `Body ${input.id}${input.id === id ? `\n\n[Direct link](/memory/${second})` : ''}`
+        })
+      if (path === '/v1/page/related') {
+        const next = input.id === id ? second : input.id === second ? third : id
+        return envelope({ items: [{ id: next, title: `Title ${next}`, reason: 'reference' }] })
+      }
+      return fixtureResponse(path, init)
+    })
+    setSession(user)
+    renderRoutes(start)
+    const url = () => screen.getByLabelText('URL').textContent
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(second) }))
+    await screen.findByText(`Body ${second}`)
+    screen.getByText(`Body ${id}`)
+    expect(url()).toBe(start)
+    expect(
+      screen.getByRole('link', { name: 'Direct link', hidden: true }).getAttribute('href')
+    ).toBe(secondPath)
+    fireEvent.click(screen.getByRole('link', { name: messages['memory.openPage'] }))
+    fireEvent.click(await screen.findByRole('link', { name: `Title ${third}` }))
+    await screen.findByText(`Body ${third}`)
+    expect(
+      screen.getByRole('link', { name: messages['page.previousPage'] }).getAttribute('href')
+    ).toBe(secondPath)
+    expect((await screen.findByRole('link', { name: `Title ${id}` })).getAttribute('href')).toBe(
+      start
+    )
+    fireEvent.click(screen.getByRole('link', { name: messages['page.readingStart'] }))
+    await screen.findByText(`Body ${id}`)
+    expect(url()).toBe(start)
+    expect(
+      screen.getByRole('link', { name: messages['menu.memory.library'] }).getAttribute('href')
+    ).toBe(`/memory?${from}`)
+  } finally {
+    bp.mockRestore()
+  }
 })
