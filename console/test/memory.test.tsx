@@ -1,6 +1,7 @@
 import { MessageChannel } from 'node:worker_threads'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Grid } from 'antd'
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Hit } from '@/api/types'
@@ -139,4 +140,51 @@ it('synchronizes the memory review filter with the URL', async () => {
   fireEvent.click(screen.getByRole('switch', { name: '待复核 1' }))
   await screen.findByRole('link', { name: '合并后的记忆' })
   expect(screen.getByRole('status').textContent).toContain('?page=1')
+})
+
+it('reads the focused result, keeps batch choices while moving, and returns to the filtered result', async () => {
+  const breakpoint = vi
+    .spyOn(Grid, 'useBreakpoint')
+    .mockReturnValue({ sm: true, lg: true, xl: true })
+  try {
+    const hits = [
+      { ...hit('global', 'First entry', []), id: 'first' },
+      { ...hit('global', 'Second entry', []), id: 'second' }
+    ]
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body))
+      const selected = hits.find((item) => item.id === body.id)
+      const result =
+        path === '/v1/status/get'
+          ? draftStatusFixture()
+          : path === '/v1/space/list'
+            ? { items: [{ space: 'global', access: 'write', page_count: 2 }], total: 1 }
+            : path === '/v1/memory/query'
+              ? { hits, total: 2, pinned: [] }
+              : path === '/v1/page/get'
+                ? { ...selected, body: `Content ${body.id}`, next_offset: null, status: 'active' }
+                : { items: [], total: 0 }
+      return Response.json({ code: 0, result })
+    })
+    mountMemory('/memory?kind=knowledge&preview=second')
+    await screen.findByText('Content second')
+    const checkbox = screen.getByRole('checkbox', { name: /First entry/ })
+    fireEvent.click(checkbox)
+    fireEvent.keyDown(screen.getByRole('link', { name: 'Second entry' }), { key: 'ArrowUp' })
+    await screen.findByText('Content first')
+    expect(screen.getByRole('link', { name: 'First entry' })).toBe(document.activeElement)
+    expect(checkbox).toHaveProperty('checked', true)
+    const href = screen
+      .getByRole('link', { name: messages['memory.openPage'] })
+      .getAttribute('href')
+    expect(new URL(href ?? '', location.origin).searchParams.get('from')).toBe(
+      'kind=knowledge&preview=first'
+    )
+    fireEvent.click(screen.getByRole('button', { name: messages['memory.next'] }))
+    await screen.findByText('Content second')
+    expect(screen.queryByText('Content first')).toBeNull()
+    expect(checkbox).toHaveProperty('checked', true)
+  } finally {
+    breakpoint.mockRestore()
+  }
 })

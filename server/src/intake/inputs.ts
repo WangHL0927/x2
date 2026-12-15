@@ -57,7 +57,7 @@ function object(value: unknown): Record<string, unknown> {
     ? value as Record<string, unknown> : {};
 }
 
-const directSubmitInput = submitInput.extend({ decide: z.literal('approve').optional() });
+const directSubmitInput = submitInput.extend({ decide: z.literal('approve').optional(), expected_user_id: uuid.optional() });
 
 export function parseSubmit(raw: unknown, canDecide: boolean) {
   const input = object(raw);

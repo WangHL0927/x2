@@ -32,7 +32,7 @@ afterEach(() => {
 
 function renderDetail(url = '/memory/00000000-0000-4000-8000-000000000000') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const result = render(
     <QueryClientProvider client={client}>
       <ConfigProvider theme={{ token: { motion: false } }}>
         <App>
@@ -43,6 +43,7 @@ function renderDetail(url = '/memory/00000000-0000-4000-8000-000000000000') {
       </ConfigProvider>
     </QueryClientProvider>
   )
+  return { ...result, client }
 }
 
 const ok = (result: unknown) => Response.json({ code: 0, message: 'ok', result })
@@ -68,6 +69,7 @@ it('shows the version conflict reported by direct retraction', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string) => {
+      if (path === '/v1/auth/me') return ok({ id: 'editor', username: 'reader' })
       if (path === '/v1/page/get') return ok(pageAt(2, 'active'))
       if (path === '/v1/space/list')
         return ok({ items: [{ space: 'global', access: 'write' }], total: 1 })
@@ -155,12 +157,13 @@ it('keeps input on a tags conflict until the user loads the latest tags and expe
 
 function editingFixture(access = 'write', status = 'active', userId = 'editor') {
   let page = { ...pageAt(1, status), title: 'Original title', body: 'Original text' }
+  let denied: number | undefined
   const published: Record<string, unknown>[] = []
   const conflict = () => {
     page = { ...page, rev: 2, title: 'New title', body: 'Concurrent edit' }
   }
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-    if (path === '/v1/page/get') return ok(page)
+    if (path === '/v1/page/get') return denied ? new Response(null, { status: denied }) : ok(page)
     if (path === '/v1/page/related') return ok({ items: [] })
     if (path === '/v1/auth/me') return ok({ id: userId, username: 'reader' })
     if (path === '/v1/space/list') return ok({ items: [{ space: 'global', access }], total: 1 })
@@ -179,8 +182,15 @@ function editingFixture(access = 'write', status = 'active', userId = 'editor') 
     page = { ...page, ...change.proposed, rev: page.rev + 1 }
     return ok({ draft_id: 'saved' })
   })
-  renderDetail()
-  return { published, conflict }
+  const { client } = renderDetail()
+  return {
+    published,
+    conflict,
+    revoke: (status: number) => {
+      denied = status
+      void client.invalidateQueries({ queryKey: ['page'] })
+    }
+  }
 }
 
 it('restores an interrupted edit against the latest version without publishing', async () => {
@@ -216,6 +226,65 @@ it('restores an interrupted edit against the latest version without publishing',
   expect(published).toEqual([])
 })
 
+it('recovers each tab’s own changes when another tab continues and discards a copy', async () => {
+  editingFixture()
+  const title = () => screen.getByRole('textbox', { name: messages['edit.title'] })
+  const continueCopy = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: messages['edit.keep'] }))
+    return screen.findByDisplayValue('Shared starting change')
+  }
+  const switchTab = (snapshot: [string, string][] = []) => {
+    cleanup()
+    const previous = Object.entries(sessionStorage)
+    sessionStorage.clear()
+    for (const [key, value] of snapshot) sessionStorage.setItem(key, value)
+    renderDetail()
+    return previous
+  }
+
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+  fireEvent.change(title(), { target: { value: 'Shared starting change' } })
+  fireEvent.click(screen.getByRole('button', { name: messages['edit.later'] }))
+  await continueCopy()
+  const firstTab = switchTab()
+  await continueCopy()
+  fireEvent.change(title(), { target: { value: 'Other tab’s change' } })
+  const secondTab = switchTab(firstTab)
+  await screen.findByDisplayValue('Shared starting change')
+
+  const recoveredFirstTab = switchTab(secondTab)
+  await screen.findByDisplayValue('Other tab’s change')
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /取\s*消/ }))
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.discard'] }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+  switchTab(recoveredFirstTab)
+  expect(await screen.findByDisplayValue('Shared starting change')).toBeTruthy()
+})
+
+it.each([403, 404])(
+  'lets the editor copy only changed fields after page/get returns %i',
+  async (status) => {
+    const { revoke, published } = editingFixture()
+    fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByRole('textbox', { name: messages['edit.title'] }), {
+      target: { value: 'My unpublished title' }
+    })
+    fireEvent.click(dialog.getByText(messages['edit.preview']))
+    revoke(status)
+    await waitFor(() => {
+      const recovered = screen.getByDisplayValue('My unpublished title')
+      expect(recovered).toHaveProperty('readOnly', true)
+      expect(screen.queryByText('Original text')).toBeNull()
+      expect(screen.queryByDisplayValue('Original text')).toBeNull()
+      expect(screen.queryByText(messages['edit.preview'])).toBeNull()
+      expect(screen.queryByRole('button', { name: messages['edit.save'] })).toBeNull()
+    })
+    expect(published).toEqual([])
+  }
+)
+
 it('isolates local changes by user ID and removes them after publication', async () => {
   editingFixture()
   fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
@@ -233,7 +302,9 @@ it('isolates local changes by user ID and removes them after publication', async
   await screen.findByDisplayValue('Private change')
   fireEvent.click(screen.getByRole('button', { name: messages['edit.save'] }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(published).toEqual([expect.objectContaining({ proposed: { title: 'Private change' } })])
+  expect(published).toEqual([
+    expect.objectContaining({ expected_user_id: 'editor', proposed: { title: 'Private change' } })
+  ])
   cleanup()
   editingFixture()
   await screen.findByRole('button', { name: messages['edit.open'] })
@@ -354,6 +425,7 @@ it('recovers a lost publication receipt without publishing the same change twice
   let receipt: string | undefined
   const page = pageAt(1, 'active')
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path === '/v1/auth/me') return ok({ id: 'editor', username: 'reader' })
     if (path === '/v1/page/get') return ok(page)
     if (path === '/v1/page/related') return ok({ items: [] })
     if (path === '/v1/space/list')

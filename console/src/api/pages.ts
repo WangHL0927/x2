@@ -74,9 +74,16 @@ export function editPage(
   page: PageTarget,
   proposed: Partial<Pick<Page, 'title' | 'body'>>,
   requestId: string,
-  reason: string
+  reason: string,
+  userId: string
 ) {
-  return submitAndApprove(page, { op: 'update', proposed }, `edit-${requestId}`, reason, reason)
+  return submitAndApprove(
+    page,
+    { op: 'update', proposed, expected_user_id: userId },
+    `edit-${requestId}`,
+    reason,
+    reason
+  )
 }
 
 export function retractPage(page: PageTarget, confirmation: string, reason: string) {

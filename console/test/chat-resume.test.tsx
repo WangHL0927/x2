@@ -83,6 +83,18 @@ function HistoryControls() {
       <button type="button" onClick={() => navigate(1)}>
         Forward
       </button>
+      <button type="button" onClick={() => navigate('/memory')}>
+        Library fixture
+      </button>
+      <button
+        type="button"
+        onClick={() => navigate('/chat', { state: { memory: { pageId: first, title: 'Topic' } } })}
+      >
+        Ask from page
+      </button>
+      <button type="button" onClick={() => navigate('/chat')}>
+        Blank chat
+      </button>
       <output aria-label="Location">{pathname}</output>
     </>
   )
@@ -96,6 +108,7 @@ function page(path: string, fetch: (url: string, init: RequestInit) => Response)
       <MemoryRouter initialEntries={[path]}>
         <App>
           <Routes>
+            <Route path="/memory" element={null} />
             <Route path="/chat" element={<Chat />}>
               <Route path=":id" element={null} />
             </Route>
@@ -119,6 +132,19 @@ function openConversations() {
   const drawer = screen.queryByRole('button', { name: messages['chat.conversations'] })
   if (drawer) fireEvent.click(drawer)
 }
+
+it('preserves an unsent new conversation when asking from a memory', async () => {
+  page('/chat', () => ok({ items: [], next_cursor: null }))
+  await screen.findByPlaceholderText(messages['chat.placeholder'])
+  edit('Unsent personal question')
+  fireEvent.click(screen.getByText('Library fixture'))
+  fireEvent.click(screen.getByText('Ask from page'))
+  await waitFor(() => expect(input().value).not.toBe('Unsent personal question'))
+  edit('Question about this memory')
+  fireEvent.click(screen.getByText('Library fixture'))
+  fireEvent.click(screen.getByText('Blank chat'))
+  await waitFor(() => expect(input().value).toBe('Unsent personal question'))
+})
 
 it('keeps each conversation draft through back and forward and sends it to the current conversation', async () => {
   const a = conversation(first, '会话 A')

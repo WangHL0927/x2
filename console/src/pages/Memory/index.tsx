@@ -1,4 +1,10 @@
-import { DownOutlined, MessageOutlined, UpOutlined } from '@ant-design/icons'
+import {
+  DownOutlined,
+  LayoutOutlined,
+  MessageOutlined,
+  UnorderedListOutlined,
+  UpOutlined
+} from '@ant-design/icons'
 import { ProList } from '@ant-design/pro-components'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useIntl, useSearchParams } from '@umijs/max'
@@ -12,6 +18,7 @@ import {
   Grid,
   Input,
   Pagination,
+  Segmented,
   Select,
   Steps,
   Switch,
@@ -33,6 +40,9 @@ import { formatSpace } from '@/labels'
 import { type Kind, semanticLabels } from '@/semantics'
 import { formatDay, formatRelativeTime } from '@/utils/datetime'
 import MarkdownSnippet from './MarkdownSnippet'
+
+import ReadingPane from './ReadingPane'
+import './style.css'
 
 type GroupHeading = { heading: string }
 
@@ -56,13 +66,21 @@ function summary(snippet: string, mobile: boolean) {
 
 const Memory: React.FC = () => {
   const { formatMessage, locale } = useIntl()
-  const { sm } = Grid.useBreakpoint()
+  const { sm, xl } = Grid.useBreakpoint()
   const narrow = !sm
   const mobileFilters = sm === false
   const [filtersExpanded, setFiltersExpanded] = useState(false)
   const filterPanelId = useId()
   const [params, setParams] = useSearchParams()
-  const detailSearch = params.size ? `?${new URLSearchParams({ from: params.toString() })}` : ''
+  const split = xl && params.get('view') !== 'list'
+  const listParams = new URLSearchParams(params)
+  listParams.delete('preview')
+  const focused = params.get('preview')
+  const detailSearch = listParams.size
+    ? `?${new URLSearchParams({ from: listParams.toString() })}`
+    : ''
+  const resultList = useRef<HTMLDivElement>(null)
+  const workspace = useRef<HTMLDivElement>(null)
   const q = params.get('q')?.trim().slice(0, 512) ?? ''
   const [searchText, setSearchText] = useState(q)
   useEffect(() => setSearchText(q), [q])
@@ -87,7 +105,9 @@ const Memory: React.FC = () => {
   const status = useStatusSummary()
   const task = useTaskCreation()
   const [chosen, setChosen] = useState<string[]>([])
-  const selectionScope = params.toString()
+  const resultParams = new URLSearchParams(listParams)
+  resultParams.delete('view')
+  const selectionScope = resultParams.toString()
   // biome-ignore lint/correctness/useExhaustiveDependencies: Search URL changes reset the selected results.
   useEffect(() => setChosen([]), [selectionScope])
   const selectedSpace = spaces.data?.find((item) => item.space === wantedSpace)?.space
@@ -136,6 +156,47 @@ const Memory: React.FC = () => {
   })
   const hits = results.data?.hits ?? []
   const pinned = q ? (results.data?.pinned ?? []) : []
+  const ordered = [...pinned, ...hits]
+  const position = Math.max(
+    0,
+    ordered.findIndex((hit) => hit.id === focused)
+  )
+  const active = ordered[position]
+  const activeId = split && !results.error ? active?.id : undefined
+  useEffect(() => {
+    const pane = workspace.current
+    const stack = pane?.closest('.app-stack')
+    if (!activeId || !pane || !stack || typeof ResizeObserver === 'undefined') return
+    const measurePane = () => {
+      const top = Math.round(pane.getBoundingClientRect().top + window.scrollY)
+      pane.style.setProperty('--pane-top', `${top}px`)
+    }
+    const observer = new ResizeObserver(measurePane)
+    observer.observe(stack)
+    measurePane()
+    return () => observer.disconnect()
+  }, [activeId])
+  function previewAt(index: number, focus = false) {
+    const next = ordered[index]
+    if (!next) return
+    const search = new URLSearchParams(params)
+    search.set('preview', next.id)
+    setParams(search, { replace: true })
+    if (focus)
+      resultList.current
+        ?.querySelectorAll<HTMLAnchorElement>('a[data-memory]')
+        [index]?.focus({ preventScroll: true })
+  }
+  useEffect(() => {
+    if (!activeId || !resultList.current) return
+    const list = resultList.current
+    const item = list.querySelector<HTMLElement>('[data-active="true"]')
+    if (!item) return
+    const bounds = list.getBoundingClientRect()
+    const rect = item.getBoundingClientRect()
+    if (rect.top < bounds.top) list.scrollTop += rect.top - bounds.top
+    else if (rect.bottom > bounds.bottom) list.scrollTop += rect.bottom - bounds.bottom
+  }, [activeId])
   const selectedHits = hits.filter(({ id }) => chosen.includes(id))
   const groupAnchor = selectedHits[0]
   const canWrite = new Set(
@@ -155,12 +216,14 @@ const Memory: React.FC = () => {
   useEffect(() => {
     if (!correctingPage || results.isFetching) return
     const next = new URLSearchParams(params)
+    next.delete('preview')
     next.set('page', String(lastPage))
     setParams(next, { replace: true })
   }, [correctingPage, lastPage, params, results.isFetching, setParams])
 
   function updateSearch(values: Record<string, string>) {
     const next = new URLSearchParams(params)
+    if (!('view' in values)) next.delete('preview')
     for (const [key, value] of Object.entries(values)) {
       if (value) next.set(key, value)
       else next.delete(key)
@@ -387,13 +450,162 @@ const Memory: React.FC = () => {
       ? [{ heading: semantics.kind.rule.label }, ...pinned, ...groupedHits]
       : groupedHits
 
+  const selectionActions = selectedHits.length > 0 && (
+    <Flex gap="small" align="center" wrap="wrap">
+      <Typography.Text
+        role="status"
+        title={formatMessage({ id: 'memory.selected' }, { count: selectedHits.length })}
+      >
+        {split
+          ? formatMessage({ id: 'memory.chosen' }, { count: selectedHits.length })
+          : formatMessage({ id: 'memory.selected' }, { count: selectedHits.length })}
+      </Typography.Text>
+      <Button
+        loading={task.isPending}
+        disabled={selectedHits.length < 2}
+        onClick={() =>
+          task.mutate(
+            { kind: 'consolidate', page_ids: selectedHits.map(({ id }) => id) },
+            { onSuccess: () => setChosen([]) }
+          )
+        }
+      >
+        {formatMessage({ id: 'task.consolidate' })}
+      </Button>
+      <Button
+        type="link"
+        disabled={task.isPending}
+        onClick={() => {
+          task.reset()
+          setChosen([])
+        }}
+      >
+        {formatMessage({ id: 'memory.clearSelection' })}
+      </Button>
+    </Flex>
+  )
+  function rowTitle(hit: Hit) {
+    return (
+      <>
+        {showSelection && (
+          <Checkbox
+            className="memory-choice"
+            aria-label={formatMessage({ id: 'task.choose' }, { title: hit.title })}
+            checked={chosen.includes(hit.id)}
+            disabled={
+              hit.kind === 'rule' ||
+              !canWrite.has(hit.space) ||
+              task.isPending ||
+              Boolean(groupAnchor && groupAnchor.space !== hit.space) ||
+              (selectedHits.length >= 8 && !chosen.includes(hit.id))
+            }
+            onChange={(event) => {
+              task.reset()
+              setChosen((keys) =>
+                event.target.checked ? [...keys, hit.id] : keys.filter((key) => key !== hit.id)
+              )
+            }}
+          />
+        )}
+        <Link
+          to={`/memory/${hit.id}${detailSearch}`}
+          title={hit.title}
+          className="app-memory-title"
+          aria-keyshortcuts={split ? 'ArrowUp ArrowDown' : undefined}
+          data-memory={split ? hit.id : undefined}
+          aria-current={activeId === hit.id ? 'true' : undefined}
+          onClick={
+            split
+              ? (event) => {
+                  if (
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  )
+                    return
+                  event.preventDefault()
+                  previewAt(ordered.findIndex((item) => item.id === hit.id))
+                }
+              : undefined
+          }
+          onKeyDown={
+            split
+              ? (event) => {
+                  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+                  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+                  event.preventDefault()
+                  previewAt(
+                    ordered.findIndex((item) => item.id === hit.id) +
+                      (event.key === 'ArrowDown' ? 1 : -1),
+                    true
+                  )
+                }
+              : undefined
+          }
+        >
+          {hit.title}
+        </Link>
+        {hit.kind !== 'knowledge' && <KindTag kind={hit.kind} />}
+        {hit.has_negative_feedback && (
+          <Tag color={semantics.negativeFeedback.color}>{semantics.negativeFeedback.label}</Tag>
+        )}
+        {hit.needs_review === false && (hit.has_negative_feedback || hit.latest_correction) && (
+          <Tag>{formatMessage({ id: 'review.confirmed' })}</Tag>
+        )}
+        {hit.needs_review === true && !hit.has_negative_feedback && !hit.latest_correction && (
+          <Tag>{formatMessage({ id: 'review.needs_review' })}</Tag>
+        )}
+        {needsReview &&
+          hit.needs_review === undefined &&
+          hit.latest_correction === undefined &&
+          !hit.has_negative_feedback && (
+            <Tag style={{ maxWidth: '100%', whiteSpace: 'normal' }}>
+              {formatMessage({ id: 'review.lastCorrection' })}
+            </Tag>
+          )}
+        {hit.change === 'created' ? (
+          <Tag color="success">{formatMessage({ id: 'memory.changeCreated' })}</Tag>
+        ) : (
+          <Tag color="processing">{formatMessage({ id: 'memory.changeUpdated' })}</Tag>
+        )}
+      </>
+    )
+  }
   const askAssistant = (
     <Link to="/chat" state={{ memory: { query: searchText.trim() } }}>
       <MessageOutlined aria-hidden /> {formatMessage({ id: 'memory.ask' })}
     </Link>
   )
   return (
-    <ConsolePage title={formatMessage({ id: 'menu.memory.library' })} extra={askAssistant}>
+    <ConsolePage
+      title={formatMessage({ id: 'menu.memory.library' })}
+      extra={
+        <Flex align="center" gap="middle">
+          {xl && (
+            <Segmented
+              aria-label={formatMessage({ id: 'memory.view' })}
+              value={split ? 'split' : 'list'}
+              options={[
+                {
+                  value: 'split',
+                  icon: <LayoutOutlined />,
+                  label: formatMessage({ id: 'memory.split' })
+                },
+                {
+                  value: 'list',
+                  icon: <UnorderedListOutlined />,
+                  label: formatMessage({ id: 'memory.list' })
+                }
+              ]}
+              onChange={(value) => updateSearch({ view: value === 'list' ? 'list' : '' })}
+            />
+          )}
+          {askAssistant}
+        </Flex>
+      }
+    >
       {status.error && <QueryError error={status.error} retry={() => void status.refetch()} />}
       {spaces.error && <QueryError error={spaces.error} retry={() => void spaces.refetch()} />}
       {projects.error && (
@@ -405,7 +617,7 @@ const Memory: React.FC = () => {
       )}
       {task.isSuccess && <TaskCreated kind="consolidate" id={task.data?.id} />}
       {task.error && <TaskError error={task.error} />}
-      <Card variant="borderless" size={mobileFilters ? 'small' : 'medium'}>
+      <Card variant="borderless" size={mobileFilters || xl ? 'small' : 'medium'}>
         <Flex vertical gap="middle">
           <Flex align="center" gap="middle">
             <Input.Search
@@ -431,13 +643,16 @@ const Memory: React.FC = () => {
                 })
               }}
             />
+            {xl && reviewFilter}
             {!mobileFilters && filterToggle}
           </Flex>
-          <Flex align="center" gap="middle" wrap="wrap">
-            {mobileFilters && filterToggle}
-            {reviewFilter}
-            {attentionLinks}
-          </Flex>
+          {(!xl || attentionLinks) && (
+            <Flex align="center" gap="middle" wrap="wrap">
+              {mobileFilters && filterToggle}
+              {!xl && reviewFilter}
+              {attentionLinks}
+            </Flex>
+          )}
           <div id={filterPanelId} hidden={!filtersExpanded}>
             {filtersExpanded && (
               <Flex
@@ -483,161 +698,164 @@ const Memory: React.FC = () => {
           )}
         </Flex>
       </Card>
-      <Card variant="borderless" size={mobileFilters ? 'small' : 'medium'}>
-        {selectedHits.length > 0 && (
-          <Flex gap="small" align="center" wrap="wrap">
-            <Typography.Text role="status">
-              {formatMessage({ id: 'memory.selected' }, { count: selectedHits.length })}
-            </Typography.Text>
-            <Button
-              loading={task.isPending}
-              disabled={selectedHits.length < 2}
-              onClick={() =>
-                task.mutate(
-                  { kind: 'consolidate', page_ids: selectedHits.map(({ id }) => id) },
-                  { onSuccess: () => setChosen([]) }
-                )
-              }
-            >
-              {formatMessage({ id: 'task.consolidate' })}
-            </Button>
-            <Button
-              type="link"
-              disabled={task.isPending}
-              onClick={() => {
-                task.reset()
-                setChosen([])
-              }}
-            >
-              {formatMessage({ id: 'memory.clearSelection' })}
-            </Button>
-          </Flex>
-        )}
-        <ProList<Hit | GroupHeading>
-          className="app-memory-list"
-          cardProps={false}
-          rowKey={(item) => ('heading' in item ? `heading:${item.heading}` : item.id)}
-          dataSource={items}
-          loading={
-            correctingPage ||
-            spaces.isPending ||
-            (Boolean(wantedProject) && projects.isPending) ||
-            results.isLoading
-          }
-          locale={{ emptyText: empty || false }}
-          columns={[
-            {
-              listSlot: 'title',
-              render: (_, hit) =>
-                'heading' in hit ? (
-                  <Typography.Text type="secondary">{hit.heading}</Typography.Text>
+      {split && active && !correctingPage && !results.error ? (
+        <Card variant="borderless" styles={{ body: { padding: 0 } }}>
+          <div ref={workspace} className="memory-workspace">
+            <div className="memory-results">
+              <Flex
+                className="memory-pane-tools"
+                justify="space-between"
+                align="center"
+                gap="small"
+                wrap
+              >
+                <Typography.Text strong>
+                  {formatMessage({ id: 'memory.total' }, { total: total + pinned.length })}
+                </Typography.Text>
+                {total > rows ? (
+                  <Pagination
+                    size="small"
+                    simple
+                    current={page}
+                    pageSize={rows}
+                    total={total}
+                    showSizeChanger={false}
+                    onChange={(next) => updateSearch({ page: String(next) })}
+                  />
                 ) : (
-                  <Flex align="center" gap="small" wrap="wrap">
-                    {showSelection && (
-                      <Checkbox
-                        aria-label={formatMessage({ id: 'task.choose' }, { title: hit.title })}
-                        checked={chosen.includes(hit.id)}
-                        disabled={
-                          hit.kind === 'rule' ||
-                          !canWrite.has(hit.space) ||
-                          task.isPending ||
-                          Boolean(groupAnchor && groupAnchor.space !== hit.space) ||
-                          (selectedHits.length >= 8 && !chosen.includes(hit.id))
-                        }
-                        onChange={(event) => {
-                          task.reset()
-                          setChosen((keys) =>
-                            event.target.checked
-                              ? [...keys, hit.id]
-                              : keys.filter((key) => key !== hit.id)
-                          )
-                        }}
-                      />
-                    )}
-                    <Link
-                      to={`/memory/${hit.id}${detailSearch}`}
-                      title={hit.title}
-                      className="app-memory-title"
-                    >
-                      {hit.title}
-                    </Link>
-                    {hit.kind !== 'knowledge' && <KindTag kind={hit.kind} />}
-                    {hit.has_negative_feedback && (
-                      <Tag color={semantics.negativeFeedback.color}>
-                        {semantics.negativeFeedback.label}
-                      </Tag>
-                    )}
-                    {hit.needs_review === false &&
-                      (hit.has_negative_feedback || hit.latest_correction) && (
-                        <Tag>{formatMessage({ id: 'review.confirmed' })}</Tag>
-                      )}
-                    {hit.needs_review === true &&
-                      !hit.has_negative_feedback &&
-                      !hit.latest_correction && (
-                        <Tag>{formatMessage({ id: 'review.needs_review' })}</Tag>
-                      )}
-                    {needsReview &&
-                      hit.needs_review === undefined &&
-                      hit.latest_correction === undefined &&
-                      !hit.has_negative_feedback && (
-                        <Tag style={{ maxWidth: '100%', whiteSpace: 'normal' }}>
-                          {formatMessage({ id: 'review.lastCorrection' })}
-                        </Tag>
-                      )}
-                    {hit.change === 'created' ? (
-                      <Tag color="success">{formatMessage({ id: 'memory.changeCreated' })}</Tag>
-                    ) : (
-                      <Tag color="processing">{formatMessage({ id: 'memory.changeUpdated' })}</Tag>
-                    )}
-                  </Flex>
-                )
-            },
-            {
-              listSlot: 'description',
-              render: (_, item) =>
-                'heading' in item || (!q && !item.latest_correction) ? null : (
-                  <Flex vertical align="start" gap={4}>
-                    {item.latest_correction && (
-                      <CorrectionLink correction={item.latest_correction} />
-                    )}
-                    {q && summary(item.snippet, mobileFilters)}
-                  </Flex>
-                )
-            },
-            {
-              listSlot: 'aside',
-              render: (_, hit) =>
-                'heading' in hit ? null : (
-                  <Typography.Text type="secondary" className="app-meta">
-                    {[
-                      ...hit.projects,
-                      ...(hit.space === ownSpace ? [] : [formatSpace(hit.space, formatMessage)]),
-                      formatRelativeTime(hit.updated_at, locale)
-                    ].join(' · ')}
+                  <Typography.Text type="secondary" className="memory-keys">
+                    {formatMessage({ id: 'memory.keys' })}
                   </Typography.Text>
-                )
+                )}
+                <Select
+                  size="small"
+                  aria-label={formatMessage({ id: 'memory.perPage' })}
+                  value={rows}
+                  options={pageSizes.map((size) => ({
+                    label: formatMessage({ id: 'memory.rows' }, { size }),
+                    value: size
+                  }))}
+                  onChange={(size) => updateSearch({ rows: String(size), page: '1' })}
+                />
+              </Flex>
+              {selectionActions && <div className="memory-selection">{selectionActions}</div>}
+              <div key={selectionScope} ref={resultList} className="memory-result-list">
+                {items.map((hit) =>
+                  'heading' in hit ? (
+                    <div className="memory-group" key={hit.heading}>
+                      {hit.heading}
+                    </div>
+                  ) : (
+                    <div
+                      key={hit.id}
+                      className="memory-entry"
+                      data-active={hit.id === activeId ? 'true' : undefined}
+                    >
+                      <Flex align="center" gap="small" wrap>
+                        {rowTitle(hit)}
+                      </Flex>
+                      {hit.latest_correction && (
+                        <CorrectionLink correction={hit.latest_correction} />
+                      )}
+                      {q && summary(hit.snippet, false)}
+                      <div className="memory-entry-meta">
+                        {[
+                          ...hit.projects,
+                          ...(hit.space === ownSpace
+                            ? []
+                            : [formatSpace(hit.space, formatMessage)]),
+                          formatRelativeTime(hit.updated_at, locale)
+                        ].join(' · ')}
+                      </div>
+                    </div>
+                  )
+                )}
+              </div>
+            </div>
+            <ReadingPane
+              hit={active}
+              index={position}
+              count={ordered.length}
+              select={previewAt}
+              detail={`/memory/${active.id}?${new URLSearchParams({ from: new URLSearchParams([...listParams, ['preview', active.id]]).toString() })}`}
+            />
+          </div>
+        </Card>
+      ) : (
+        <Card variant="borderless" size={mobileFilters ? 'small' : 'medium'}>
+          {selectionActions}
+          <ProList<Hit | GroupHeading>
+            className="app-memory-list"
+            cardProps={false}
+            rowKey={(item) => ('heading' in item ? `heading:${item.heading}` : item.id)}
+            dataSource={items}
+            loading={
+              correctingPage ||
+              spaces.isPending ||
+              (Boolean(wantedProject) && projects.isPending) ||
+              results.isLoading
             }
-          ]}
-        />
-        {results.data && total > 0 && !correctingPage && (
-          <Pagination
-            align="end"
-            simple={narrow}
-            current={page}
-            pageSize={rows}
-            total={total}
-            showTotal={
-              narrow
-                ? undefined
-                : // Pinned matches are listed separately but still count as results.
-                  (count) => formatMessage({ id: 'memory.total' }, { total: count + pinned.length })
-            }
-            showSizeChanger={!narrow}
-            pageSizeOptions={pageSizes}
-            onChange={(next, size) => updateSearch({ page: String(next), rows: String(size) })}
+            locale={{ emptyText: empty || false }}
+            columns={[
+              {
+                listSlot: 'title',
+                render: (_, hit) =>
+                  'heading' in hit ? (
+                    <Typography.Text type="secondary">{hit.heading}</Typography.Text>
+                  ) : (
+                    <Flex align="center" gap="small" wrap="wrap">
+                      {rowTitle(hit)}
+                    </Flex>
+                  )
+              },
+              {
+                listSlot: 'description',
+                render: (_, item) =>
+                  'heading' in item || (!q && !item.latest_correction) ? null : (
+                    <Flex vertical align="start" gap={4}>
+                      {item.latest_correction && (
+                        <CorrectionLink correction={item.latest_correction} />
+                      )}
+                      {q && summary(item.snippet, mobileFilters)}
+                    </Flex>
+                  )
+              },
+              {
+                listSlot: 'aside',
+                render: (_, hit) =>
+                  'heading' in hit ? null : (
+                    <Typography.Text type="secondary" className="app-meta">
+                      {[
+                        ...hit.projects,
+                        ...(hit.space === ownSpace ? [] : [formatSpace(hit.space, formatMessage)]),
+                        formatRelativeTime(hit.updated_at, locale)
+                      ].join(' · ')}
+                    </Typography.Text>
+                  )
+              }
+            ]}
           />
-        )}
-      </Card>
+          {results.data && total > 0 && !correctingPage && (
+            <Pagination
+              align="end"
+              simple={narrow}
+              current={page}
+              pageSize={rows}
+              total={total}
+              showTotal={
+                narrow
+                  ? undefined
+                  : // Pinned matches are listed separately but still count as results.
+                    (count) =>
+                      formatMessage({ id: 'memory.total' }, { total: count + pinned.length })
+              }
+              showSizeChanger={!narrow}
+              pageSizeOptions={pageSizes}
+              onChange={(next, size) => updateSearch({ page: String(next), rows: String(size) })}
+            />
+          )}
+        </Card>
+      )}
     </ConsolePage>
   )
 }

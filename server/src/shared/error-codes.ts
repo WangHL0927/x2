@@ -24,6 +24,7 @@ export const errorCodes = {
   revise_target_not_writable: { code: 20010, status: 403 },
   conversation_access_revoked: { code: 20011, status: 403 },
   wrong_password: { code: 20012, status: 400 },
+  session_changed: { code: 20013, status: 409 },
 
   not_found: { code: 30001, status: 404 },
   unknown_project: { code: 30002, status: 400 },

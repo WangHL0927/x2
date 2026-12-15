@@ -1,4 +1,4 @@
-export type SessionUser = { username: string }
+export type SessionUser = { id?: string; username: string }
 
 export const loginPath = '/login'
 const homePath = '/memory'

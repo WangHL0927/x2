@@ -73,9 +73,10 @@ const Chat: React.FC = () => {
   )
   const revision = sessionRevision()
   const draftKey = useMemo(() => ['chat-drafts', revision], [revision])
+  const slot = id ?? (source ? JSON.stringify(source) : '')
   const [drafts, setDrafts] = useState(() => {
     const previous = new Map(client.getQueryData<Map<string, string>>(draftKey))
-    if (source) previous.set('', initialPrompt())
+    if (source && !previous.has(slot)) previous.set(slot, initialPrompt())
     return previous
   })
   function initialPrompt() {
@@ -87,12 +88,12 @@ const Chat: React.FC = () => {
   useEffect(() => {
     client.setQueryData(draftKey, drafts)
   }, [client, draftKey, drafts])
-  const content = drafts.get(id ?? '') ?? ''
+  const content = drafts.get(slot) ?? ''
   function setContent(value: string) {
     setDrafts((previous) => {
       const next = new Map(previous)
-      if (value) next.set(id ?? '', value)
-      else next.delete(id ?? '')
+      if (value) next.set(slot, value)
+      else next.delete(slot)
       return next
     })
   }

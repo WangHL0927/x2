@@ -226,11 +226,24 @@ const PageContent: React.FC<Props> = ({ id }) => {
     superseded: formatMessage({ id: 'feedback.superseded' })
   }
 
-  if (failed === 403) {
-    return <Exception status="403" />
-  }
-  if (failed === 400 || failed === 404) {
-    return <Exception status="404" />
+  if (failed === 400) return <Exception status="404" />
+  const inaccessible = failed === 403 || failed === 404
+  const editor = edits.editor && (
+    <PageEditor
+      {...edits.editor}
+      current={inaccessible ? undefined : page}
+      writable={Boolean(showTasks)}
+      copyOnly={inaccessible}
+      close={edits.close}
+    />
+  )
+  if (inaccessible) {
+    return (
+      <>
+        {editor}
+        <Exception status={failed === 403 ? '403' : '404'} />
+      </>
+    )
   }
   const negativeFeedback = qualityTypes.some((type) => (page?.feedback[type] ?? 0) > 0)
   const notedFeedback = (page?.noted_quality_feedback ?? 0) > 0
@@ -293,7 +306,7 @@ const PageContent: React.FC<Props> = ({ id }) => {
         )}
       </>
     ) : undefined
-  return (
+  const content = (
     <ConsolePage
       title={
         <span className="app-doc-title">
@@ -400,14 +413,6 @@ const PageContent: React.FC<Props> = ({ id }) => {
         )
       }
     >
-      {edits.editor && (
-        <PageEditor
-          {...edits.editor}
-          current={page}
-          writable={Boolean(showTasks)}
-          close={edits.close}
-        />
-      )}
       <Modal
         open={Boolean(showTasks && correctOpen)}
         width={dialogWidth.wide}
@@ -549,6 +554,9 @@ const PageContent: React.FC<Props> = ({ id }) => {
                   }
                 />
               ))}
+            {showTasks && edits.unidentified && (
+              <Alert type="warning" showIcon title={formatMessage({ id: 'edit.identity' })} />
+            )}
             {task.variables?.kind === 'correct' && task.isSuccess && (
               <TaskCreated kind={task.variables.kind} id={task.data?.id} />
             )}
@@ -787,6 +795,12 @@ const PageContent: React.FC<Props> = ({ id }) => {
         )}
       </Row>
     </ConsolePage>
+  )
+  return (
+    <>
+      {editor}
+      {content}
+    </>
   )
 }
 

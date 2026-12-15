@@ -15,16 +15,27 @@ import { type Caret, editBackup, type LocalEdit } from '@/utils/localEdits'
 
 const Preview = memo(Markdown)
 type Props = {
+  userId: string
   scope?: string
   restored?: LocalEdit
   initial: Page
   current?: Page
   writable: boolean
+  copyOnly: boolean
   close: () => void
 }
 type View = 'input' | 'preview' | 'compare'
 
-export default function PageEditor({ scope, restored, initial, current, writable, close }: Props) {
+export default function PageEditor({
+  userId,
+  scope,
+  restored,
+  initial,
+  current,
+  writable,
+  copyOnly,
+  close
+}: Props) {
   const { formatMessage: t } = useIntl()
   const { message, modal } = App.useApp()
   const client = useQueryClient()
@@ -32,12 +43,14 @@ export default function PageEditor({ scope, restored, initial, current, writable
   const caret = useRef<Caret | undefined>(restored?.caret)
   const [backup] = useState(() => editBackup(scope, restored))
   const [protectedEdit, setProtectedEdit] = useState(false)
+  useEffect(() => backup.protect(() => setProtectedEdit(false)), [backup])
   const [base, setBase] = useState(() => ({ ...initial, rev: restored?.rev ?? initial.rev }))
   const [title, setTitle] = useState(restored?.title ?? initial.title)
   const [body, setBody] = useState(restored?.body ?? initial.body)
   const [view, setView] = useState<View>(wide ? 'preview' : 'input')
   const [refreshing, setRefreshing] = useState(false)
   const request = useRef<{ payload: string; key: string } | null>(null)
+  const publishConfirm = useRef<ReturnType<typeof modal.confirm> | null>(null)
   const changedTitle = title !== base.title
   const changedBody = body !== base.body
   const dirty = changedTitle || changedBody
@@ -50,6 +63,9 @@ export default function PageEditor({ scope, restored, initial, current, writable
   const titleError = changedTitle && (!title.trim() || title.length > 512)
   const bodyError = changedBody && body.length > 100000
   const invalid = /\0|[\ud800-\udfff]/u.test(title + body)
+  useLayoutEffect(() => {
+    if (copyOnly) publishConfirm.current?.destroy()
+  }, [copyOnly])
   const mode = wide && view === 'input' ? 'preview' : view
 
   useLayoutEffect(() => {
@@ -96,7 +112,7 @@ export default function PageEditor({ scope, restored, initial, current, writable
       const payload = JSON.stringify([base.rev, proposed])
       if (request.current?.payload !== payload)
         request.current = { payload, key: crypto.getRandomValues(new Uint32Array(4)).join('-') }
-      return editPage(base, proposed, request.current.key, submissionText['edit.reason'])
+      return editPage(base, proposed, request.current.key, submissionText['edit.reason'], userId)
     },
     onSuccess: async () => {
       backup.clear()
@@ -109,10 +125,12 @@ export default function PageEditor({ scope, restored, initial, current, writable
       close()
     },
     onError: async (error) => {
+      if (error instanceof ApiError && error.details?.reason === 'session_changed') return
       if (error instanceof ApiError && [403, 404, 409].includes(error.status)) await refresh()
     }
   })
   const apiError = save.error instanceof ApiError ? save.error : undefined
+  const accountChanged = apiError?.details?.reason === 'session_changed'
   const conflict = apiError?.details?.context?.reason === 'conflict'
   const unavailable =
     current?.status !== 'active' ||
@@ -121,6 +139,8 @@ export default function PageEditor({ scope, restored, initial, current, writable
     apiError?.status === 404 ||
     apiError?.details?.reason === 'target_not_active'
   const disabled =
+    accountChanged ||
+    copyOnly ||
     !dirty ||
     !writable ||
     titleError ||
@@ -149,7 +169,7 @@ export default function PageEditor({ scope, restored, initial, current, writable
   function publish() {
     if (disabled) return
     if (changedBody && !body.trim()) {
-      modal.confirm({
+      publishConfirm.current = modal.confirm({
         title: t({ id: 'edit.cleared' }),
         okText: t({ id: 'edit.save' }),
         autoFocusButton: 'cancel',
@@ -157,7 +177,57 @@ export default function PageEditor({ scope, restored, initial, current, writable
       })
     } else save.mutate()
   }
+  function pause() {
+    try {
+      backup.pause()
+      close()
+    } catch {
+      setProtectedEdit(false)
+    }
+  }
   const label = t({ id: 'edit.body' })
+  if (copyOnly || accountChanged) {
+    return (
+      <Modal
+        open
+        centered
+        title={t({ id: 'edit.open' })}
+        width={dialogWidth.editor}
+        onCancel={cancel}
+        closable={!save.isPending}
+        mask={{ closable: false }}
+        footer={
+          <Flex gap="small" justify="end">
+            {dirty && protectedEdit && (
+              <Button type="link" disabled={save.isPending} onClick={pause}>
+                {t({ id: 'edit.later' })}
+              </Button>
+            )}
+            <Button disabled={save.isPending} onClick={cancel}>
+              {t({ id: 'edit.cancel' })}
+            </Button>
+          </Flex>
+        }
+      >
+        <Flex vertical gap="small">
+          <Alert
+            type="warning"
+            showIcon
+            title={accountChanged ? t({ id: 'edit.accountChanged' }) : t({ id: 'edit.locked' })}
+          />
+          {dirty && !protectedEdit && (
+            <Typography.Text role="status" type="warning">
+              {t({ id: 'edit.unprotected' })}
+            </Typography.Text>
+          )}
+          {changedTitle && <Input aria-label={t({ id: 'edit.title' })} value={title} readOnly />}
+          {changedBody && (
+            <Input.TextArea aria-label={label} value={body} readOnly autoSize={{ maxRows: 10 }} />
+          )}
+        </Flex>
+      </Modal>
+    )
+  }
   return (
     <Modal
       open
@@ -205,18 +275,7 @@ export default function PageEditor({ scope, restored, initial, current, writable
           </Typography.Text>
           <Flex gap="small" className="ms-auto">
             {dirty && protectedEdit && (
-              <Button
-                type="link"
-                disabled={save.isPending}
-                onClick={() => {
-                  try {
-                    backup.pause()
-                    close()
-                  } catch {
-                    setProtectedEdit(false)
-                  }
-                }}
-              >
+              <Button type="link" disabled={save.isPending} onClick={pause}>
                 {t({ id: 'edit.later' })}
               </Button>
             )}

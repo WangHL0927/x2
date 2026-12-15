@@ -622,8 +622,11 @@ test('console direct approval commits the draft and publication together, and ke
   };
   assertError(await request('POST', '/v1/draft/submit', admin, payload), 400, 'invalid_input');
 
+  assertError(await browser('POST', '/v1/draft/submit', {
+    cookie, payload: { ...payload, expected_user_id: randomUUID() }
+  }), 409, 'session_changed');
   const [response] = await Promise.all([
-    browser('POST', '/v1/draft/submit', { cookie, payload }),
+    browser('POST', '/v1/draft/submit', { cookie, payload: { ...payload, expected_user_id: userActor.id } }),
     runReviewBatch(db, {})
   ]);
   const receipt = result<DraftReceipt>(response);
@@ -744,6 +747,9 @@ test('board MCP sets, lists and deletes cards and reports permission and expiry 
     updated_by: { type: 'agent', name: 'test-agent' }
   });
   assert.ok(Date.parse(set.value.expires_at) > Date.parse(set.value.updated_at));
+  const duplicate = await call({ op: 'set', ...input, text: 'Must not replace', create_only: true });
+  assert.equal(duplicate.isError, true);
+  assert.equal(duplicate.value.details.reason, 'board_card_exists');
   assert.deepEqual((await call({ op: 'list', space }, restricted)).value, { items: [set.value] });
   const denied = await call({ op: 'set', ...input }, restricted);
   assert.equal(denied.isError, true);

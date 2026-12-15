@@ -10,7 +10,7 @@ const sized = (max: number) => z.string().regex(/^[^\u0000\p{Cs}]*$/u)
   .refine(value => [...value].length <= max, { message: `Must contain at most ${max} characters` })
   .meta({ maxLength: max });
 const fields = {
-  space, key,
+  space, key, create_only: z.boolean().optional(),
   name: sized(64).optional(),
   description: sized(500).optional(),
   text: z.string().overwrite(cleanText).min(1).regex(/^[^\p{Cs}]*$/u)
@@ -31,7 +31,7 @@ const validateSet = (value: { ttl_hours?: number; expires_at?: string; type: str
   }
 };
 
-export const setInput = z.object({ ...fields, create_only: z.boolean().optional() }).superRefine(validateSet);
+export const setInput = z.object(fields).superRefine(validateSet);
 export const deleteInput = z.object({ space, key });
 export const listInput = listPagination.extend({ space, status: z.enum(['active', 'ended']).default('active') });
 export const boardInput = z.discriminatedUnion('op', [

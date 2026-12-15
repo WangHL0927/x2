@@ -248,6 +248,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 - 只改标签的更新返回 400 `tags_server_managed`。
 - 草稿还可指定 `space`、`projects`、`explicit`、`source_type`、`evidence` 和 `idempotency_key`。`projects` 接受项目小写名称。新建省略 `projects` 或新建与更新传空数组时，服务端在发布时关联租户的默认项目。更新省略 `projects` 时保留原归属。更新和删除省略 `space` 时，使用可见目标页所在空间。`evidence` 每项为 `{locator, snippet?, observed_at?}`。
 - 提交时同步校验入参、空间写权限和目标页归属。提交指向已归档页的 update 返回 409 `target_not_active`。普通提交成功后进入 `pending`，由后台校验 `base_rev` 等条件并裁决，裁决后才可能发布。证据、`explicit` 和 `source_type` 供审核参考。后者取 `user_quote`、`tool_verified` 或 `agent_inference`（默认）。
+- `POST /draft/submit` 可带 `expected_user_id`（用户 UUID）。控制台编辑记忆时传打开编辑器时的用户 ID。如果当前身份与预期不符，服务端在写入前返回 409 `session_changed`。省略时沿用当前身份。
 - console 会话中的用户可带 `decide: "approve"` 和 `reason`，在同一事务内提交并人工批准发布。发布冲突返回 409 `publication_failed` 并回滚。使用 API key 调用时传入 `decide` 返回 `invalid_input`（HTTP 400，字段原因为 `unsupported`）。
 - MCP 另有只读工具 `intake_standard`，返回 `{text}`，包含提交流程及服务端审核员当前使用的入库标准。每个会话在首次 `submit` 前调用一次。
 - REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且仍可写原空间时，规范化内容相同则返回原草稿 ID，内容不同则报 `idempotency_key_reused`（HTTP 409）。有原空间读权限的用户主体可通过 `/draft/get` 查状态与裁决。
@@ -356,6 +357,7 @@ MCP 使用 Streamable HTTP `POST /mcp` 和 Bearer 鉴权，仅支持 `2026-07-28
 | `revise_target_not_writable` | 20010 | 403 |
 | `conversation_access_revoked` | 20011 | 403 |
 | `wrong_password` | 20012 | 400 |
+| `session_changed` | 20013 | 409 |
 | `not_found` | 30001 | 404 |
 | `unknown_project` | 30002 | 400 |
 | `request_not_found` | 30003 | 400 |

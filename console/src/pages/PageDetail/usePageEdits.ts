@@ -4,10 +4,16 @@ import { getSession } from '@/api/session'
 import type { Page } from '@/api/types'
 import { activeEdit, editScope, type LocalEdit, localEdits } from '@/utils/localEdits'
 
-type Editor = { initial: Page; scope?: string; restored?: LocalEdit }
+type Editor = {
+  userId: string
+  initial: Page
+  scope?: string
+  restored?: LocalEdit
+}
 
 export function usePageEdits(page: Page | undefined, writable: boolean) {
   const [editor, setEditor] = useState<Editor>()
+  const [userId, setUserId] = useState<string>()
   const [scope, setScope] = useState<string | null>()
   const [copies, setCopies] = useState<LocalEdit[]>([])
   const id = page?.id
@@ -20,25 +26,31 @@ export function usePageEdits(page: Page | undefined, writable: boolean) {
       .then(({ result }) => {
         if (signal.aborted) return
         const session = getSession()
-        const verified = result.id && (!session || session.username === result.username)
+        const verified =
+          result.id &&
+          (!session ||
+            (session.username === result.username && (!session.id || session.id === result.id)))
+        setUserId(verified ? result.id : undefined)
         setScope(verified ? editScope(result.id, { id, space }) : null)
       })
       .catch(() => {
-        if (!signal.aborted) setScope(null)
+        if (!signal.aborted) {
+          setUserId(undefined)
+          setScope(null)
+        }
       })
     return () => controller.abort()
   }, [writable, id, space])
 
   useEffect(() => {
-    if (!writable || !scope || !page || editor) return
+    if (!writable || !scope || !userId || !page || editor) return
     const refresh = (event?: StorageEvent) => {
       if (event?.key && !event.key.startsWith(scope)) return
       try {
         const items = localEdits(scope, page)
         setCopies(items)
-        const active = activeEdit(scope)
-        const restored = items.find((item) => item.key === active)
-        if (restored) setEditor({ initial: page, scope, restored })
+        const restored = activeEdit(scope, page)
+        if (restored) setEditor({ userId, initial: page, scope, restored })
       } catch {
         setScope(null)
         setCopies([])
@@ -47,14 +59,16 @@ export function usePageEdits(page: Page | undefined, writable: boolean) {
     refresh()
     window.addEventListener('storage', refresh)
     return () => window.removeEventListener('storage', refresh)
-  }, [editor, page, scope, writable])
+  }, [editor, page, scope, userId, writable])
 
   return {
     editor,
     copies,
-    checking: scope === undefined,
+    checking: !userId,
+    unidentified: !userId && scope === null,
     open: (restored?: LocalEdit) => {
-      if (page && writable) setEditor({ initial: page, scope: scope ?? undefined, restored })
+      if (userId && page && writable)
+        setEditor({ userId, initial: page, scope: scope ?? undefined, restored })
     },
     close: () => setEditor(undefined)
   }
