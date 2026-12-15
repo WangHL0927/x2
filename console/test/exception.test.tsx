@@ -8,6 +8,8 @@ import messages from '@/locales/zh-CN'
 import PageDetail from '@/pages/PageDetail'
 
 vi.mock('@umijs/max', async () => ({
+  useLocation: (await import('react-router-dom')).useLocation,
+  useNavigate: (await import('react-router-dom')).useNavigate,
   useSearchParams: (await import('react-router-dom')).useSearchParams,
   Link: ({ to, ...props }: React.ComponentProps<'a'> & { to: string }) => (
     <a {...props} href={to} />
@@ -145,4 +147,134 @@ it('keeps input on a tags conflict until the user loads the latest tags and expe
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await within(container).findByText('重新提交的标签')
   expect(within(container).getByText('他人标签')).toBeTruthy()
+})
+
+function editingFixture(access = 'write', status = 'active') {
+  let page = { ...pageAt(1, status), title: 'Original title', body: 'Original text' }
+  const published: Record<string, unknown>[] = []
+  const conflict = () => {
+    page = { ...page, rev: 2, title: 'New title', body: 'Concurrent edit' }
+  }
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path === '/v1/page/get') return ok(page)
+    if (path === '/v1/page/related') return ok({ items: [] })
+    if (path === '/v1/space/list') return ok({ items: [{ space: 'global', access }], total: 1 })
+    if (path !== '/v1/draft/submit') throw new Error(path)
+    const change = JSON.parse(String(init.body))
+    if (change.base_rev !== page.rev)
+      return Response.json(
+        {
+          code: 40001,
+          message: 'Conflict',
+          details: { reason: 'publication_failed', context: { reason: 'conflict' } }
+        },
+        { status: 409 }
+      )
+    published.push(change)
+    page = { ...page, ...change.proposed, rev: page.rev + 1 }
+    return ok({ draft_id: 'saved' })
+  })
+  renderDetail()
+  return { published, conflict }
+}
+
+it('keeps my text on conflict and preserves a remote title when continuing from the latest revision', async () => {
+  const { published, conflict } = editingFixture()
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const publish = () => dialog.getByRole('button', { name: messages['edit.save'] })
+  expect(publish()).toHaveProperty('disabled', true)
+  const body = dialog.getByRole('textbox', { name: messages['edit.body'] })
+  fireEvent.change(body, { target: { value: 'Local edit' } })
+  conflict()
+  fireEvent.click(publish())
+  const useLatest = await dialog.findByRole('button', {
+    name: messages['edit.useLatest'].replace('{rev}', '2')
+  })
+  expect(await dialog.findByText(/Concurrent edit/)).toBeTruthy()
+  expect(publish()).toHaveProperty('disabled', true)
+  await waitFor(() => expect(useLatest).toHaveProperty('disabled', false))
+  fireEvent.click(useLatest)
+  expect(dialog.getByDisplayValue('New title')).toBeTruthy()
+  const inputTab = dialog.queryByText(messages['edit.input'])
+  if (inputTab) fireEvent.click(inputTab)
+  expect(dialog.getByDisplayValue('Local edit')).toBeTruthy()
+  fireEvent.change(dialog.getByRole('textbox', { name: messages['edit.body'] }), {
+    target: { value: 'Concurrent edit and local edit' }
+  })
+  fireEvent.click(publish())
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByText('Concurrent edit and local edit')).toBeTruthy()
+  expect(published).toEqual([
+    expect.objectContaining({
+      op: 'update',
+      decide: 'approve',
+      base_rev: 2,
+      target_page_id: pageAt(1, 'active').id,
+      proposed: { body: 'Concurrent edit and local edit' }
+    })
+  ])
+})
+
+it('keeps edits when cancelling discard and prevents an empty title', async () => {
+  const { published } = editingFixture()
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const title = dialog.getByRole('textbox', { name: messages['edit.title'] })
+  fireEvent.change(title, { target: { value: '  ' } })
+  expect(dialog.getByRole('button', { name: messages['edit.save'] })).toHaveProperty(
+    'disabled',
+    true
+  )
+  fireEvent.change(title, { target: { value: 'Title to keep' } })
+  fireEvent.click(dialog.getByRole('button', { name: /取\s*消/ }))
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.keep'] }))
+  expect(dialog.getByDisplayValue('Title to keep')).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: messages['edit.save'] }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(published).toEqual([expect.objectContaining({ proposed: { title: 'Title to keep' } })])
+  expect(await screen.findByText('Original text')).toBeTruthy()
+})
+
+it.each([
+  ['read', 'active'],
+  ['write', 'archived']
+])('keeps %s / %s pages read-only for content', async (access, status) => {
+  editingFixture(access, status)
+  expect(await screen.findByText('Original text')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: messages['edit.open'] })).toBeNull()
+})
+
+it('recovers a lost publication receipt without publishing the same change twice', async () => {
+  let receipt: string | undefined
+  const page = pageAt(1, 'active')
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path === '/v1/page/get') return ok(page)
+    if (path === '/v1/page/related') return ok({ items: [] })
+    if (path === '/v1/space/list')
+      return ok({ items: [{ space: 'global', access: 'write' }], total: 1 })
+    if (path !== '/v1/draft/submit') throw new Error(path)
+    const { idempotency_key, proposed } = JSON.parse(String(init.body))
+    if (!receipt) {
+      receipt = idempotency_key
+      Object.assign(page, proposed, { rev: 2 })
+      throw new Error('Response lost after publication')
+    }
+    if (idempotency_key !== receipt)
+      return Response.json({ code: 409, message: 'Version conflict' }, { status: 409 })
+    return ok({ draft_id: 'first-publication' })
+  })
+  renderDetail()
+  fireEvent.click(await screen.findByRole('button', { name: messages['edit.open'] }))
+  const dialog = within(await screen.findByRole('dialog'))
+  fireEvent.change(dialog.getByRole('textbox', { name: messages['edit.body'] }), {
+    target: { value: 'Saved once' }
+  })
+  const publish = dialog.getByRole('button', { name: messages['edit.save'] })
+  fireEvent.click(publish)
+  await dialog.findByRole('alert')
+  expect(dialog.getByDisplayValue('Saved once')).toBeTruthy()
+  fireEvent.click(publish)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByText('Saved once')).toBeTruthy()
 })

@@ -1,7 +1,7 @@
 import { PlusOutlined } from '@ant-design/icons'
 import { ModalForm, ProFormText, ProTable } from '@ant-design/pro-components'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useIntl } from '@umijs/max'
+import { Link, useIntl } from '@umijs/max'
 import { App, Button } from 'antd'
 import { useState } from 'react'
 import { useProjects } from '@/api/catalog'
@@ -54,7 +54,7 @@ const Projects: React.FC = () => {
       <ProTable<Project>
         rowKey="id"
         search={false}
-        scroll={{ x: 'max-content' }}
+        tableLayout="fixed"
         loading={projects.isFetching}
         locale={projects.error ? { emptyText: false } : undefined}
         dataSource={projects.data}
@@ -71,9 +71,22 @@ const Projects: React.FC = () => {
           </Button>
         ]}
         columns={[
-          { dataIndex: 'name', title: formatMessage({ id: 'project.name' }), ellipsis: true },
+          {
+            dataIndex: 'name',
+            title: formatMessage({ id: 'project.name' }),
+            render: (_, item) => (
+              <Link
+                className="wrap-anywhere"
+                to={`/memory?project=${encodeURIComponent(item.id)}`}
+                aria-label={formatMessage({ id: 'project.memory' }, { name: item.name })}
+              >
+                {item.name}
+              </Link>
+            )
+          },
           {
             key: 'edit',
+            width: 104,
             title: formatMessage({ id: 'common.actions' }),
             valueType: 'option',
             render: (_, item) => [

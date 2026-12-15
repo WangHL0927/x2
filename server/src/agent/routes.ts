@@ -13,13 +13,13 @@ const characters = (max: number) => z.string().min(1)
 const sendInput = z.object({ conversation_id: uuid.optional(), content: characters(20_000).refine(value => value.trim()),
   timezone: z.string().optional() });
 const renameInput = idInput.extend({ title: z.string().trim().pipe(characters(100)) });
-const listInput = z.object({ rows: z.number().int().min(1).max(100).default(30), cursor: z.string().min(1).max(256).optional() });
+const listInput = z.object({ q: characters(100).optional(), rows: z.number().int().min(1).max(100).default(30), cursor: z.string().min(1).max(256).optional() });
 
 export const conversationRoutes: Routes = (v1, { db, ctx }) => {
   v1.post('/conversation/list', request => {
     requireUser(request.actor);
-    const { rows, cursor } = parse(listInput, request.body);
-    return listConversations(db, request.actor, rows, cursor);
+    const { rows, cursor, q } = parse(listInput, request.body);
+    return listConversations(db, request.actor, rows, cursor, q);
   });
 
   v1.post('/conversation/get', request => {

@@ -1,4 +1,4 @@
-import { Link } from '@umijs/max'
+import { Link, useLocation } from '@umijs/max'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -6,7 +6,7 @@ type Node = {
   type: string
   tagName?: string
   value?: string
-  properties?: { alt?: unknown; id?: string; href?: string }
+  properties?: { alt?: unknown; id?: string; tabIndex?: number; 'data-outline'?: string }
   position?: { start: { line: number } }
   children?: Node[]
 }
@@ -36,44 +36,29 @@ function prepareDocument({
     }
     if (!withToc) return
 
-    const toc: Node[] = []
     for (const node of tree.children) {
       if (!/^h[1-6]$/.test(node.tagName ?? '') || !node.position) continue
       const text = headingText(node).trim()
       if (!text) continue
       const id = `heading-${node.position.start.line}`
-      node.properties = { ...node.properties, id }
-      toc.push({
-        type: 'element',
-        tagName: 'li',
-        properties: {},
-        children: [
-          {
-            type: 'element',
-            tagName: 'a',
-            properties: { href: `#${id}` },
-            children: [{ type: 'text', value: text }]
-          }
-        ]
-      })
-    }
-    if (toc.length) {
-      tree.children.unshift({
-        type: 'element',
-        tagName: 'nav',
-        properties: {},
-        children: [{ type: 'element', tagName: 'ul', properties: {}, children: toc }]
-      })
+      node.properties = { ...node.properties, id, tabIndex: -1, 'data-outline': text }
     }
   }
+}
+
+const MemoryLink: React.FC<React.ComponentProps<typeof Link>> = (props) => {
+  const { pathname } = useLocation()
+  const conversationId = /^\/chat\/([a-f0-9-]{36})$/i.exec(pathname)?.[1]
+  return <Link {...props} state={conversationId ? { conversationId } : undefined} />
 }
 
 const Markdown: React.FC<{
   body: string
   title: string
   withToc?: boolean
+  preview?: boolean
   linkMemory?: boolean
-}> = ({ body, title, withToc, linkMemory }) => (
+}> = ({ body, title, withToc, linkMemory, preview }) => (
   <article className="app-markdown">
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
@@ -88,16 +73,18 @@ const Markdown: React.FC<{
         ]
       ]}
       components={
-        linkMemory
-          ? {
-              a: ({ node: _node, href, ...props }) =>
-                href?.startsWith('/memory/') ? (
-                  <Link to={href} {...props} />
-                ) : (
-                  <a href={href} {...props} />
-                )
-            }
-          : undefined
+        preview
+          ? { a: ({ children }) => <span>{children}</span>, img: ({ alt }) => <span>{alt}</span> }
+          : linkMemory
+            ? {
+                a: ({ node: _node, href, ...props }) =>
+                  href?.startsWith('/memory/') ? (
+                    <MemoryLink to={href} {...props} />
+                  ) : (
+                    <a href={href} {...props} />
+                  )
+              }
+            : undefined
       }
       skipHtml
     >

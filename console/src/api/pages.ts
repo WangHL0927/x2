@@ -1,5 +1,5 @@
 import { ApiError, type ErrorObject, post } from './client'
-import type { Page, QualityFeedbackType, TagState } from './types'
+import type { Page, PageReview, QualityFeedbackType, ReviewSnapshot, TagState } from './types'
 
 export class PageChangedWhileReadingError extends ApiError {
   constructor() {
@@ -24,6 +24,11 @@ export async function getPage(id: string, signal?: AbortSignal) {
     offset = chunk.next_offset
   }
   return { ...page, body: chunks.join(''), next_offset: null }
+}
+
+export async function confirmPageReview(id: string, snapshot: ReviewSnapshot) {
+  const { result } = await post<PageReview>('/page/review/confirm', { id, snapshot })
+  return result
 }
 
 export async function submitQualityFeedback(
@@ -63,6 +68,15 @@ async function submitAndApprove(
     evidence: [{ locator: `page:${page.id}`, snippet: confirmation }],
     idempotency_key: `${key}:${page.id}:${page.rev}`
   })
+}
+
+export function editPage(
+  page: PageTarget,
+  proposed: Partial<Pick<Page, 'title' | 'body'>>,
+  requestId: string,
+  reason: string
+) {
+  return submitAndApprove(page, { op: 'update', proposed }, `edit-${requestId}`, reason, reason)
 }
 
 export function retractPage(page: PageTarget, confirmation: string, reason: string) {

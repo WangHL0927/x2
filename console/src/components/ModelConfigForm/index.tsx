@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useIntl } from '@umijs/max'
-import { Alert, App, Button, Flex, Form, Input, InputNumber, Select } from 'antd'
+import { Alert, App, Button, Flex, Form, Grid, Input, InputNumber, Select } from 'antd'
 import { useState } from 'react'
 import { post } from '@/api/client'
 import type { ModelTestResult, Provider } from '@/api/models'
@@ -31,6 +31,7 @@ const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
   const savedEndpoint = providers.find(({ id }) => id === config?.provider_id)?.base_url
   const reindex = !agentId && model && (model !== config?.model || endpoint !== savedEndpoint)
   const required = formatMessage({ id: 'common.required' })
+  const narrow = Grid.useBreakpoint().sm === false
   const options = providers.map(({ id, name }) => ({ value: id, label: name }))
 
   async function run(
@@ -92,20 +93,28 @@ const ModelConfigForm: React.FC<Props> = ({ agentId, config, providers }) => {
       initialValues={config}
       onFinish={(values) => void run('save', values)}
     >
-      <Flex wrap="wrap" gap="small" align="end">
+      <Flex vertical={narrow} wrap="wrap" gap="small" align={narrow ? 'stretch' : 'end'}>
         <Form.Item
           name="provider_id"
           label={formatMessage({ id: 'provider.section' })}
           rules={[{ required: true, message: required }]}
         >
-          <Select options={options} className="app-select-wide" disabled={Boolean(busy)} />
+          <Select
+            options={options}
+            className={narrow ? undefined : 'app-select-wide'}
+            disabled={Boolean(busy)}
+          />
         </Form.Item>
         <Form.Item
           name="model"
           label={formatMessage({ id: 'agent.model' })}
           rules={[{ required: true, whitespace: true, message: required }]}
         >
-          <Input maxLength={255} className="app-select-wide" disabled={Boolean(busy)} />
+          <Input
+            maxLength={255}
+            className={narrow ? undefined : 'app-select-wide'}
+            disabled={Boolean(busy)}
+          />
         </Form.Item>
         <Form.Item
           name="timeout_ms"

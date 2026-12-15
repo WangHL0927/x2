@@ -7,7 +7,25 @@ export type Origin =
   | { kind: 'hidden' }
   | { kind: 'system' }
 
+export type Correction = { id: string; outcome: 'failed' | 'no_change' }
+
+export type ReviewSnapshot = {
+  rev: number
+  feedback_total: number
+  correction_id: string | null
+  correction_generation: number | null
+}
+
+export type PageReview = {
+  needs_review: boolean
+  snapshot: ReviewSnapshot
+  confirmed_by: string | null
+  confirmed_at: string | null
+}
+
 export type Hit = {
+  needs_review?: boolean
+  latest_correction?: Correction | null
   id: string
   rev: number
   space: string
@@ -42,6 +60,8 @@ export type Page = Content &
     projects: string[]
     rev: number
     status: PageStatus
+    review?: PageReview
+    latest_correction?: Correction | null
     superseded_by?: { id: string; status: PageStatus; title?: string }
     updated_at: string
     recalls_30d: number

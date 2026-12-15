@@ -187,6 +187,7 @@ const DatetimeRangeSelector: React.FC<Props> = ({ value, onChange, showRefresh =
           <Button
             className="app-range-button"
             icon={<ClockCircleOutlined />}
+            classNames={{ icon: 'app-range-clock' }}
             title={displayText}
             aria-label={displayText}
             aria-expanded={open}

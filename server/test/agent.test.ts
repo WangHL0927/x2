@@ -13,6 +13,24 @@ function events(body: string) {
   });
 }
 
+test('会话标题检索在分页前过滤，保留归档与用户边界', async t => {
+  const f = await retrievalFixture(t);
+  for (const title of ['PC%_1', 'pc%_2', 'PCxyz', 'PC%_3']) {
+    await f.db.query(`insert into conversation(tenant_id,user_id,title,archived_at)
+      values ($1,$2,$3,case when $3 = 'PC%_3' then now() end)`, [f.user.tenant_id, f.user.id, title]);
+  }
+  const q = ' Pc%_ ';
+  const first = await f.result('conversation/list', { q, rows: 1 });
+  assert.equal(first.items.length, 1);
+  assert.ok(first.next_cursor);
+  const second = await f.result('conversation/list', { q, rows: 1, cursor: first.next_cursor });
+  assert.equal(second.next_cursor, null);
+  assert.deepEqual([first.items[0].title, second.items[0].title].sort(), ['PC%_1', 'pc%_2']);
+  assert.equal((await f.result('conversation/list', { q: '  ' })).items.length, 3);
+  assert.equal((await f.result('conversation/list', { q }, f.readerKey)).items.length, 0);
+  assert.equal((await f.post('conversation/list', { q: 'x'.repeat(101) })).statusCode, 400);
+});
+
 test('完整对话', async t => {
   const f = await retrievalFixture(t);
   const pageId = await f.seed('X2 对话', { body: 'X2 记忆库' });

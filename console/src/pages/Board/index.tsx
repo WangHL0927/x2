@@ -10,6 +10,7 @@ import {
   Dropdown,
   Empty,
   Flex,
+  Grid,
   Row,
   Segmented,
   Select,
@@ -34,6 +35,7 @@ const author = ({ updated_by }: BoardCard) =>
 
 export default function Board() {
   const { formatMessage: t } = useIntl()
+  const compact = Grid.useBreakpoint().lg === false
   const [params, setParams] = useSearchParams()
   const [editing, setEditing] = useState<BoardCard | null>()
   const client = useQueryClient()
@@ -48,7 +50,16 @@ export default function Board() {
   const current = useQuery({
     queryKey: ['board', 'active', space],
     queryFn: ({ signal }) => activeCards(space, signal),
-    enabled: status === 'active'
+    enabled: status === 'active',
+    refetchInterval: ({ state }) => {
+      const now = Date.now()
+      return (
+        state.data?.reduce((wait, card) => {
+          const until = Date.parse(card.expires_at) - now
+          return until > 0 ? Math.min(wait, until + 250) : wait
+        }, 30_000) ?? 30_000
+      )
+    }
   })
   const history = useQuery({
     queryKey: ['board', 'ended', space, page],
@@ -76,6 +87,39 @@ export default function Board() {
   function edit(card: BoardCard | null) {
     save.reset()
     setEditing(card)
+  }
+
+  function endedTag(card: EndedBoardCard) {
+    return (
+      <Tag color={card.reason === 'deleted' ? 'error' : 'default'}>
+        {card.reason === 'deleted' ? t({ id: 'board.deleted' }) : t({ id: 'board.expired' })}
+      </Tag>
+    )
+  }
+
+  function content(card: EndedBoardCard) {
+    return (
+      <Flex vertical gap={4} className="wrap-anywhere">
+        {card.data && (
+          <Typography.Text strong>
+            {card.data.value} {card.data.unit}
+          </Typography.Text>
+        )}
+        <span>{card.text}</span>
+        {card.description && <Typography.Text type="secondary">{card.description}</Typography.Text>}
+      </Flex>
+    )
+  }
+
+  function endedInfo(card: EndedBoardCard) {
+    return (
+      <Flex vertical gap={4} className="wrap-anywhere">
+        <Typography.Text type="secondary">{formatDateTime(card.ended_at)}</Typography.Text>
+        <Typography.Text type="secondary">
+          {t({ id: 'board.author' })} · {author(card)}
+        </Typography.Text>
+      </Flex>
+    )
   }
 
   function confirmDelete(card: BoardCard) {
@@ -115,28 +159,34 @@ export default function Board() {
     >
       {spaces.error && <QueryError error={spaces.error} retry={() => void spaces.refetch()} />}
       <Card variant="borderless">
-        <Flex gap="middle" wrap>
-          <Segmented
-            aria-label={t({ id: 'board.status' })}
-            value={status}
-            onChange={(value) => update('status', value === 'ended' ? value : undefined)}
-            options={[
-              { value: 'active', label: t({ id: 'board.active' }) },
-              { value: 'ended', label: t({ id: 'board.ended' }) }
-            ]}
-          />
-          <Select
-            aria-label={t({ id: 'board.space' })}
-            className="app-filter-select app-select-wide"
-            allowClear
-            placeholder={t({ id: 'board.allSpaces' })}
-            value={space}
-            options={spaces.data?.map(({ space }) => ({
-              value: space,
-              label: formatSpace(space, t)
-            }))}
-            onChange={(value) => update('space', value)}
-          />
+        <Flex vertical gap="small">
+          <Flex gap="middle" wrap>
+            <Segmented
+              aria-label={t({ id: 'board.status' })}
+              value={status}
+              onChange={(value) => update('status', value === 'ended' ? value : undefined)}
+              options={[
+                { value: 'active', label: t({ id: 'board.active' }) },
+                { value: 'ended', label: t({ id: 'board.ended' }) }
+              ]}
+            />
+            <Select
+              aria-label={t({ id: 'board.space' })}
+              className="app-filter-select"
+              style={{ inlineSize: '100%' }}
+              allowClear
+              placeholder={t({ id: 'board.allSpaces' })}
+              value={space}
+              options={spaces.data?.map(({ space }) => ({
+                value: space,
+                label: formatSpace(space, t)
+              }))}
+              onChange={(value) => update('space', value)}
+            />
+          </Flex>
+          {status === 'active' && (
+            <Typography.Text type="secondary">{t({ id: 'board.hint' })}</Typography.Text>
+          )}
         </Flex>
       </Card>
       {status === 'active' ? (
@@ -147,7 +197,7 @@ export default function Board() {
           {current.isPending && <Spin />}
           {current.data?.length === 0 && (
             <Card variant="borderless">
-              <Empty />
+              <Empty description={t({ id: 'board.none' })} />
             </Card>
           )}
           <Row gutter={[16, 16]}>
@@ -155,7 +205,9 @@ export default function Board() {
               <Col key={JSON.stringify([card.space, card.key])} xs={24} md={12} xl={8}>
                 <Card
                   variant="borderless"
-                  title={card.name || card.key}
+                  title={
+                    <span className="wrap-anywhere whitespace-normal">{card.name || card.key}</span>
+                  }
                   extra={
                     writable.some((item) => item.space === card.space) && (
                       <Dropdown
@@ -178,7 +230,7 @@ export default function Board() {
                       >
                         <Button
                           type="text"
-                          aria-label={t({ id: 'common.actions' })}
+                          aria-label={t({ id: 'board.actions' }, { name: card.name || card.key })}
                           icon={<EllipsisOutlined />}
                         />
                       </Dropdown>
@@ -190,7 +242,17 @@ export default function Board() {
                     {card.type === 'number' && card.data && (
                       <Statistic value={card.data.value} suffix={card.data.unit} />
                     )}
-                    <Typography.Text>{card.text}</Typography.Text>
+                    <Typography.Text className="wrap-anywhere">{card.text}</Typography.Text>
+                    {card.description && (
+                      <Typography.Text className="wrap-anywhere" type="secondary">
+                        {card.description}
+                      </Typography.Text>
+                    )}
+                    {card.name && (
+                      <Typography.Text type="secondary" className="wrap-anywhere">
+                        {t({ id: 'board.key' })} · {card.key}
+                      </Typography.Text>
+                    )}
                     <Typography.Text type="secondary">
                       {t({ id: 'board.expiryLabel' }, { time: formatDateTime(card.expires_at) })}
                     </Typography.Text>
@@ -217,7 +279,9 @@ export default function Board() {
             }
             search={false}
             options={false}
-            scroll={{ x: 'max-content' }}
+            tableLayout="fixed"
+            showHeader={!compact}
+            locale={{ emptyText: history.error ? false : t({ id: 'board.noHistory' }) }}
             loading={history.isPending}
             dataSource={history.data?.items}
             pagination={{
@@ -230,33 +294,45 @@ export default function Board() {
             }}
             columns={[
               {
-                dataIndex: 'space',
-                title: t({ id: 'board.space' }),
-                render: (_, row) => formatSpace(row.space, t)
-              },
-              { dataIndex: 'key', title: t({ id: 'board.key' }) },
-              { dataIndex: 'name', title: t({ id: 'board.name' }) },
-              { dataIndex: 'text', title: t({ id: 'board.text' }) },
-              {
-                dataIndex: 'reason',
-                title: t({ id: 'board.endReason' }),
+                key: 'card',
+                title: t({ id: 'board.name' }),
                 render: (_, card) => (
-                  <Tag color={card.reason === 'deleted' ? 'error' : 'default'}>
-                    {card.reason === 'deleted'
-                      ? t({ id: 'board.deleted' })
-                      : t({ id: 'board.expired' })}
-                  </Tag>
+                  <Flex vertical gap={4} className="wrap-anywhere">
+                    <Flex gap="small" wrap align="center">
+                      <Typography.Text strong>{card.name || card.key}</Typography.Text>
+                      {compact && endedTag(card)}
+                    </Flex>
+                    <Typography.Text type="secondary">
+                      {formatSpace(card.space, t)}
+                      {card.name && ` · ${card.key}`}
+                    </Typography.Text>
+                    {compact && (
+                      <>
+                        {content(card)}
+                        {endedInfo(card)}
+                      </>
+                    )}
+                  </Flex>
                 )
               },
               {
-                dataIndex: 'ended_at',
-                title: t({ id: 'board.endedAt' }),
-                render: (_, card) => formatDateTime(card.ended_at)
+                key: 'text',
+                title: t({ id: 'board.text' }),
+                hideInTable: compact,
+                render: (_, card) => content(card)
               },
               {
-                dataIndex: 'updated_by',
-                title: t({ id: 'board.author' }),
-                render: (_, card) => author(card)
+                key: 'reason',
+                title: t({ id: 'board.endReason' }),
+                width: 120,
+                hideInTable: compact,
+                render: (_, card) => endedTag(card)
+              },
+              {
+                key: 'ended',
+                title: t({ id: 'board.endedAt' }),
+                hideInTable: compact,
+                render: (_, card) => endedInfo(card)
               }
             ]}
           />

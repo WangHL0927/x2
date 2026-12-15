@@ -348,7 +348,7 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
       key: 'author',
       label: formatMessage({ id: 'draft.submitter' }),
       children: draft.task ? (
-        <Link to="/tasks">
+        <Link to={`/tasks?id=${draft.task.id}`}>
           {formatMessage({ id: 'task.attribution' }, { name: draft.submitter.name })}
         </Link>
       ) : (

@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
 import { buildDateTimeRangeSelection, type TimeRange } from '@/utils/datetime-range'
 import { post } from './client'
 import type { Status, StatusSection } from './types'
@@ -20,13 +19,21 @@ export function useStatus<Section extends StatusSection>(
   })
 }
 
-export function useDraftStatus() {
-  const [range] = useState(() => buildDateTimeRangeSelection('7d').range)
-  return useStatus(range, ['drafts'])
-}
-
-// Notices do not depend on the range or sections; asking for no sections skips the series.
+// The library and the bell use the same snapshot. Only the counts are needed here.
 export function useStatusSummary() {
-  const [range] = useState(() => buildDateTimeRangeSelection('1h').range)
-  return useStatus<never>(range, [])
+  return useQuery({
+    queryKey: ['status', 'current'],
+    queryFn: async ({ signal }) => {
+      const { from, to } = buildDateTimeRangeSelection('1h').range
+      return (
+        await post<Status<'drafts'>>(
+          '/status/get',
+          { from: from.toISOString(), to: to.toISOString(), sections: ['drafts'] },
+          signal
+        )
+      ).result
+    },
+    staleTime: 15_000,
+    refetchInterval: 30_000
+  })
 }

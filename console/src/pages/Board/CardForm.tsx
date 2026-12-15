@@ -2,6 +2,9 @@ import { useIntl } from '@umijs/max'
 import { Button, DatePicker, Drawer, Form, Input, InputNumber, Select } from 'antd'
 import type { Dayjs } from 'dayjs'
 import dayjs from 'dayjs'
+import { useEffect } from 'react'
+import { ApiError } from '@/api/client'
+import { getSession } from '@/api/session'
 import type { BoardCard, BoardSet, Space } from '@/api/types'
 import QueryError from '@/components/QueryError'
 import { formatSpace } from '@/labels'
@@ -41,9 +44,20 @@ export default function CardForm({ card, spaces, space, pending, error, onClose,
   const [form] = Form.useForm<Fields>()
   const type = Form.useWatch('type', form) ?? card?.type ?? 'text'
   const expiry = Form.useWatch('expiry', form) ?? (card ? 'custom' : 24)
+  const duplicate =
+    !card && error instanceof ApiError && error.details?.reason === 'board_card_exists'
+  useEffect(() => {
+    if (duplicate) {
+      form.setFields([{ name: 'key', errors: [t({ id: 'board.exists' })] }])
+      form.scrollToField('key', { focus: true })
+    }
+  }, [duplicate, form, t])
   const required = [{ required: true, message: t({ id: 'board.required' }) }]
+  const preferred =
+    spaces.find((item) => item.space === space) ??
+    spaces.find((item) => item.space === `user:${getSession()?.username}`)
   const initialValues: Partial<Fields> = {
-    space: card?.space ?? (spaces.some((item) => item.space === space) ? space : spaces[0]?.space),
+    space: card?.space ?? preferred?.space ?? (spaces.length === 1 ? spaces[0]?.space : undefined),
     key: card?.key,
     name: card?.name ?? undefined,
     type: card?.type ?? 'text',
@@ -65,6 +79,7 @@ export default function CardForm({ card, spaces, space, pending, error, onClose,
         : { ttl_hours: Number(expiry) }
     onSave({
       ...fields,
+      create_only: card ? undefined : true,
       name: fields.name || undefined,
       description: fields.description || undefined,
       data:
@@ -87,12 +102,15 @@ export default function CardForm({ card, spaces, space, pending, error, onClose,
         </Button>
       }
     >
-      {error && <QueryError error={error} />}
+      {error && !duplicate && <QueryError error={error} />}
       <Form
         form={form}
         layout="vertical"
         initialValues={initialValues}
         onFinish={save}
+        onValuesChange={(fields) => {
+          if ('space' in fields) form.setFields([{ name: 'key', errors: [] }])
+        }}
         disabled={pending}
       >
         <Form.Item label={t({ id: 'board.space' })} name="space" rules={required}>

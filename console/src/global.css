@@ -7,7 +7,8 @@
   --app-select-wide: 14rem;
 }
 
-.app-root {
+.app-root,
+.memory-editor {
   --app-space: var(--ant-padding-lg);
   --app-space-md: var(--ant-padding);
   --app-space-sm: var(--ant-padding-sm);
@@ -15,6 +16,9 @@
   --app-section-title-size: var(--ant-font-size-lg);
   --app-section-title-line: 24px;
   --app-reading-line: 26px;
+}
+
+.app-root {
   --app-layout-background: linear-gradient(
     var(--ant-color-bg-container),
     var(--ant-color-bg-layout) 28%
@@ -117,6 +121,8 @@ body {
 }
 
 .app-memory-summary {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
   margin-block-end: 0;
 }
 
@@ -346,6 +352,10 @@ body {
 
 /* Narrow screens put the name back above its chart. */
 @media (max-width: 767px) {
+  .app-stats-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .app-stats-row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--app-space-xs);

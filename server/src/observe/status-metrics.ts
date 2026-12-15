@@ -18,10 +18,10 @@ import { usageSection, workerSeries } from './job-series.ts';
 import { addDays, bucketWidth, dayString, observed, periods, statusRange } from './status-range.ts';
 import type { Period, Range } from './status-range.ts';
 import { draftAttention, draftOpen, feedbackAttribution, indexFailed, mcpSearchQuery, needsReview, qualityTypes, readyTasks, taskOpen } from '../shared/index.ts';
+import { coldPagePredicate, coldPageWindow } from '../shared/index.ts';
 
 const utcDay = (date: Date) => new Date(dayString(date) + 'T00:00:00Z');
 const zeroHitLimit = 100;
-const coldPageDays = 30;
 
 const ratio = (numerator: number, denominator: number) => denominator ? numerator / denominator : null;
 
@@ -199,12 +199,9 @@ async function healthSection(db: Database, rights: Access, scope: Scope, range: 
   const [counts, history, changes, topics] = await Promise.all([
     db.one<{ needs_review: number; cold_pages: number }>(`
       select count(*) filter (where ${needsReview})::int as needs_review,
-        count(*) filter (where p.created_at < $2 and not exists (
-          select 1 from metric_page m where m.name = 'page_recalls' and m.value > 0
-            and m.time >= $2 and m.time <= $3 and m.labels->>'page_id' = p.id::text
-        ))::int as cold_pages
+        count(*) filter (where ${coldPagePredicate('p', '$2', '$3')})::int as cold_pages
       from page p where p.status = 'active' and p.space_id = any($1::uuid[])`,
-    [rights.read_space_ids, addDays(scope.now, -coldPageDays), scope.now]),
+    [rights.read_space_ids, ...coldPageWindow(scope.now)]),
     healthSnapshots(db, rights, { ...range, from: utcDay(range.from), to: utcDay(range.to) }),
     db.query<{ day: string; new_pages: number; quality_feedback: number; absorbed_pages: number }>(`
       with events as (

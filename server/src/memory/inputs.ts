@@ -14,6 +14,8 @@ export const memoryQueryInput = queryInput.extend({
   sort: z.literal('updated').optional(),
   has_negative_feedback: z.boolean().optional(),
   needs_review: z.boolean().optional(),
+  cold: z.boolean().optional(),
+  untagged: z.boolean().optional(),
   project_only: z.boolean().optional()
 }).refine(input => !input.project_only || input.project, { path: ['project'], message: 'Specify a project to filter by it' });
 

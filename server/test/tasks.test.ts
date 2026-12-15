@@ -770,3 +770,53 @@ test('合并整理拿不准或收录但有冲突时直接驳回并冷却，不�
     assert.deepEqual([state, cooling], ['done', true]);
   }
 });
+
+test('task receipts locate the requested task without changing default writes or agent access', async t => {
+  const f = await retrievalFixture(t);
+  const a = await f.seed('First page');
+  const b = await f.seed('Second page');
+  const request = { kind: 'correct', instruction: 'Check facts', page_ids: [a], return_id: true };
+  assert.equal((await f.post('task/create', request, f.agentKey)).statusCode, 403);
+  const receipt = await f.result('task/create', request);
+  assert.ok(receipt?.id);
+  assert.equal(await f.result('task/create', { kind: 'correct', instruction: 'Check dates', page_ids: [b] }), null);
+  const { items, total } = await f.result('task/list', { id: receipt.id });
+  assert.equal(total, 1);
+  assert.deepEqual(items[0].pages.map((p: { id: string }) => p.id), [a]);
+});
+
+test('review links follow the latest correction in the same space and never expose task data to agents', async t => {
+  const f = await retrievalFixture(t);
+  const id = await f.seed('Review target');
+  const other = await f.seed('Other page');
+  const read = () => f.result('page/get', { id });
+  const review = async () => (await f.result('memory/query', { needs_review: true })).hits;
+  const add = async (n: number, state: string, space = f.space, page = id, kind = 'correct') => {
+    const taskId = '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+    await f.db.query(`insert into task (id, tenant_id, kind, space_id, page_ids, page_revs, principal_id,
+      state, dedup_key, created_at, result)
+      values ($1, $2, $3, $4, array[$5::uuid], array[1], $6, $7, 'review', '2026-01-01', $8::jsonb)`,
+    [taskId, f.user.tenant_id, kind, space, page, f.user.id, state === 'no_change' ? 'done' : state,
+      state === 'no_change' ? '{"no_change":true,"reason":"Already correct"}' : null]);
+    return taskId;
+  };
+  const failed = await add(1, 'failed');
+  assert.deepEqual((await review())[0].latest_correction, { id: failed, outcome: 'failed' });
+  await add(2, 'done');
+  assert.equal((await read()).latest_correction, null);
+  assert.deepEqual(await review(), []);
+  const unchanged = await add(3, 'no_change');
+  await add(4, 'failed', f.destination);
+  await add(5, 'failed', f.space, other);
+  await add(6, 'failed', f.space, id, 'refresh_tags');
+  await f.mcp('feedback', { items: [{ page_id: id, rev: 1, type: 'stale' }] });
+  const hit = (await review()).find((p: { id: string }) => p.id === id);
+  assert.equal(hit.has_negative_feedback, true);
+  assert.deepEqual(hit.latest_correction, { id: unchanged, outcome: 'no_change' });
+  assert.deepEqual((await read()).latest_correction, hit.latest_correction);
+  for (const item of [await f.result('page/get', { id }, f.agentKey),
+    ...(await f.result('memory/query', {}, f.agentKey)).hits, await f.mcp('read', { id }),
+    ...(await f.mcp('query', {})).hits]) {
+    assert.equal('latest_correction' in item, false);
+  }
+});

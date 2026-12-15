@@ -135,15 +135,11 @@ export async function retrievalFixture(t: TestContext,
     assert.fail('Read log did not arrive');
   }
 
-  // Writes return nothing, so tests look up what they created.
   async function taskItem(id: string) {
     return (await result('task/list', { rows: 100 })).items.find((item: { id: string }) => item.id === id);
   }
   async function createTask(payload: { kind: string; page_ids: string[]; instruction?: string }) {
-    await result('task/create', payload);
-    const pageIds = [...new Set(payload.page_ids.map(id => id.toLowerCase()))].sort();
-    const { id } = (await db.one<{ id: string }>(`select id from task where kind = $1 and page_ids = $2::uuid[]
-      order by created_at desc, id desc limit 1`, [payload.kind, pageIds]))!;
+    const { id } = await result('task/create', { ...payload, return_id: true });
     return taskItem(id);
   }
   async function createProject(name: string) {

@@ -95,6 +95,7 @@ export async function setCard(ctx: Context, input: output<typeof setInput>) {
       actor.principal_type, actor.id, actor.key_id ?? null, now];
     let id: string;
     if (current?.active) {
+      if (input.create_only) throw new ApiError('board_card_exists', 'An active card already uses this key');
       ({ rows: [{ id }] } = await client.query<{ id: string }>(`
         update board_card set (name, description, type, text, data, expires_at, version,
           updated_by_type, updated_by_id, updated_key_id, updated_at)

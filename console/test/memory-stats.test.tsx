@@ -102,11 +102,12 @@ it('scopes zero-hit queries and logs to a dragged period until cleared', async (
 
   await screen.findByText('dragged-day-query')
   expect(dragged.current).toEqual({ from: day(19), to: day(20) })
-  fireEvent.click(screen.getByRole('button', { name: messages['observe.viewLogs'] }))
+  fireEvent.click(screen.getByRole('button', { name: messages['status.searchLogs'] }))
   const logs = new URL(String(umi.push.mock.calls[0][0]), 'http://console.test')
   expect(logs.pathname).toBe('/observe/logs')
   expect(Object.fromEntries(logs.searchParams)).toEqual({
     stream: 'access',
+    type: 'query',
     from: day(19),
     to: day(20)
   })

@@ -96,8 +96,11 @@ it('synchronizes the memory review filter with the URL', async () => {
     'fetch',
     vi.fn(async (path: string, init: RequestInit) => {
       let result: unknown
-      if (path === '/v1/status/get') result = draftStatusFixture()
-      else if (path === '/v1/memory/query') {
+      if (path === '/v1/status/get') {
+        const status = draftStatusFixture()
+        status.notices.push({ type: 'pages_needs_review', count: 1 })
+        result = status
+      } else if (path === '/v1/memory/query') {
         const body = JSON.parse(String(init.body))
         if (body.rows !== 1) queries.push(body)
         const hits = body.needs_review

@@ -63,6 +63,20 @@ export const layout = function useLayoutConfig() {
   const user = useSyncExternalStore(subscribeToSession, getSession)
   const { mode, setMode } = useTheme()
   const [devSettings, setDevSettings] = useState<Partial<LayoutSettings>>({})
+  const path = useSyncExternalStore(subscribeToHistory, readPathname)
+  const [collapsed, setCollapsed] = useState(false)
+  const [expanded, setExpanded] = useState<string[]>([])
+  useEffect(() => {
+    if (collapsed) return
+    const group = /^\/(memory|drafts|tasks|stats)(\/|$)/.test(path)
+      ? 'memory'
+      : path.startsWith('/observe/')
+        ? 'observe'
+        : path.startsWith('/settings/')
+          ? '/settings'
+          : undefined
+    if (group) setExpanded((keys) => (keys.includes(group) ? keys : [...keys, group]))
+  }, [path, collapsed])
   const settings = {
     ...defaultSettings,
     ...devSettings,
@@ -106,7 +120,9 @@ export const layout = function useLayoutConfig() {
         : undefined,
     rightContentRender: false,
     ErrorBoundary,
-    // Keep groups open on navigation; pathless groups never appear in the route match.
+    // Open pathless groups on direct visits as well as menu navigation.
+    onCollapse: setCollapsed,
+    menuProps: { openKeys: expanded, onOpenChange: setExpanded },
     menu: { type: 'sub', locale: true, autoClose: false },
     menuItemRender: (item, dom) =>
       item.path && !item.isUrl ? (

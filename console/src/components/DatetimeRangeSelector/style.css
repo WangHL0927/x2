@@ -63,6 +63,19 @@
 }
 
 @media (max-width: 575px) {
+  .app-range-toolbar .app-range-button {
+    padding-inline: var(--ant-padding-xxs);
+    gap: var(--ant-margin-xxs);
+  }
+
+  .app-range-toolbar {
+    column-gap: var(--ant-margin-xxs);
+  }
+
+  .app-range-button .app-range-clock {
+    display: none;
+  }
+
   .app-range-panel-body {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -1,4 +1,5 @@
 import { useIntl } from '@umijs/max'
+import { Typography } from 'antd'
 import type { Status } from '@/api/types'
 import { points } from '@/pages/Observe/TimeTrend'
 import type { TimeRange } from '@/utils/datetime-range'
@@ -51,8 +52,8 @@ const RetrievalSection: React.FC<{
           { key: 'queries', title: formatMessage({ id: 'status.queries' }), value: queries },
           {
             key: 'helpful',
-            title: formatMessage({ id: 'feedback.helpful' }),
-            value: formatNumber(useful)
+            title: formatMessage({ id: 'status.ratingSample' }),
+            value: feedback ? `${formatNumber(useful)}/${formatNumber(feedback)}` : '—'
           },
           {
             key: 'irrelevant',
@@ -63,10 +64,16 @@ const RetrievalSection: React.FC<{
             key: 'usefulness',
             title: formatMessage({ id: 'status.retrievalUsefulness' }),
             hint: formatMessage({ id: 'status.retrievalUsefulnessHint' }),
-            value: feedback === 0 ? noData : percent(useful / feedback)
+            value:
+              feedback === 0
+                ? formatMessage({ id: 'status.noRatings' })
+                : percent(useful / feedback)
           }
         ]}
       />
+      <Typography.Text type="secondary">
+        {formatMessage({ id: 'status.searchScope' })}
+      </Typography.Text>
       {children}
       <TrendRow
         {...shared}

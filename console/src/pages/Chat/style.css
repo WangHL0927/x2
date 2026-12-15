@@ -1,16 +1,26 @@
 .chat-layout {
   display: flex;
-  align-items: flex-start;
   gap: var(--app-space-md);
+  height: max(26rem, calc(100dvh - 10rem));
 }
 
 .chat-sidebar {
-  flex: 0 0 16rem;
+  flex: 0 0 clamp(14rem, 19vw, 20rem);
   min-width: 0;
 }
 
+.chat-sidebar-body,
+.chat-history,
+.chat-main-body {
+  height: 100%;
+}
+
+.chat-history {
+  min-height: 0;
+}
+
 .chat-conversations {
-  max-height: 65dvh;
+  flex: 1;
   overflow: auto;
 }
 
@@ -23,7 +33,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--app-space-md);
-  height: 70dvh;
 }
 
 .chat-messages {
@@ -31,7 +40,48 @@
   min-height: 0;
 }
 
+.chat-assistant {
+  color: var(--ant-color-primary);
+  font-weight: var(--ant-font-weight-strong);
+  font-size: var(--ant-font-size-lg);
+}
+
 .chat-user-message {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.chat-excerpt :is(h1, h2, h3, h4, h5, h6) {
+  font-size: var(--ant-font-size-lg);
+  font-weight: var(--ant-font-weight-strong);
+  margin-block-end: var(--ant-margin-sm);
+}
+.chat-excerpt :is(ul, ol) {
+  padding-inline-start: var(--ant-padding-lg);
+  list-style: revert;
+}
+.chat-excerpt pre {
+  white-space: pre-wrap;
+}
+.chat-excerpt {
+  overflow-wrap: anywhere;
+  line-height: var(--ant-line-height-lg);
+  padding: var(--ant-padding);
+  background: var(--ant-color-fill-quaternary);
+  border-radius: var(--ant-border-radius-lg);
+}
+
+.chat-retrieval summary {
+  color: var(--ant-color-text-secondary);
+  cursor: pointer;
+}
+
+.chat-retrieval details details {
+  margin-block-start: var(--app-space-sm);
+  padding-inline-start: var(--app-space-sm);
+}
+
+.chat-source {
+  min-width: 0;
+  max-width: 100%;
 }
