@@ -176,6 +176,31 @@ test('agent project hint keeps shared rules pinned and leaves other projects sea
   assert.equal((await f.post('memory/query', { q: 'release', project: 'renamed' })).json().details.reason, 'unknown_project');
 });
 
+test('access logs distinguish omitted, resolved and unknown project hints', async t => {
+  const f = await retrievalFixture(t, { configureModels: false });
+  const project = await f.createProject('sample');
+  const page = await f.seed('Release notes');
+  const requests = [
+    await f.mcp('query', { q: 'release' }),
+    await f.mcp('query', { q: 'release', project: 'Sample' }),
+    await f.mcp('query', { q: 'release', project: 'unregistered-hint' }),
+    await f.result('memory/query', { q: 'release', project: 'sample' }),
+    await f.mcp('read', { id: page })
+  ];
+  await Promise.all(requests.map(r => f.log(r.request_id)));
+  const { items } = await f.result('log/list', { stream: 'access',
+    from: new Date(Date.now() - 60_000).toISOString(), to: new Date(Date.now() + 60_000).toISOString() });
+  const fields = requests.map(r => {
+    const item = items.find((i: { request_id: string }) => i.request_id === r.request_id);
+    return [item.fields.project_status, item.fields.project_id, item.fields.project_name];
+  });
+  assert.deepEqual(fields, [
+    ['omitted', undefined, undefined], ['resolved', project, 'sample'], ['unknown', undefined, undefined],
+    ['resolved', project, 'sample'], [undefined, undefined, undefined]
+  ]);
+  assert.ok(!JSON.stringify(items).includes('unregistered-hint'));
+});
+
 test('search separates up to three matching pinned pages and keeps remaining matches in hits', async t => {
   const f = await retrievalFixture(t, { configureModels: false });
   const matchingRules = await Promise.all(Array.from({ length: 5 }, (_, i) =>

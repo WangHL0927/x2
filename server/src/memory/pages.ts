@@ -45,13 +45,19 @@ export const pageManifestColumns = `p.id, p.title, p.rev, p.tags, p.updated_at, 
 const agentReadLimit = 20_000;
 
 function logRead(ctx: Context, tool: 'query' | 'read', q: string | null,
-  returned: { id: string; rev: number; recalled?: boolean }[], degraded: boolean | null = null, durationMs?: number) {
-  const { actor } = ctx;
+  returned: { id: string; rev: number; recalled?: boolean }[], degraded: boolean | null = null,
+  details?: { durationMs: number; project: { id: string; name: string } | null | undefined }) {
+  const { actor, channel } = ctx;
+  // Only external queries accept a project hint. Never log unrecognized input.
+  const project = details?.project;
+  const scope = !details || (channel !== 'mcp' && channel !== 'api' && channel !== 'console') ? {}
+    : project ? { project_status: 'resolved' as const, project_id: project.id, project_name: project.name }
+    : { project_status: project === undefined ? 'omitted' as const : 'unknown' as const };
   return events.write('access', {
     tenant_id: actor.tenant_id, subject_id: tool === 'read' ? returned[0].id : undefined,
     request_id: ctx.request_id, principal_type: actor.principal_type, principal_id: actor.id, key_id: actor.key_id,
     channel: ctx.channel, tool, query: q, hit_count: tool === 'query' ? returned.length : null, degraded,
-    fields: { returned, ...(durationMs !== undefined && { duration_ms: durationMs }) }
+    fields: { returned, ...(details && { duration_ms: details.durationMs }), ...scope }
   }, ctx.db);
 }
 
@@ -261,7 +267,8 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
   const rights = await access(db, actor);
   const selected = rights.spaces.filter(space => input.spaces === undefined || input.spaces.includes(space.space));
   const lookup = http ? projectByName : findProjectByName;
-  const projectId = input.project ? (await lookup(db, rights.tenant_id, input.project))?.id ?? null : null;
+  const project = input.project ? await lookup(db, rights.tenant_id, input.project) : undefined;
+  const projectId = project?.id ?? null;
   const spaceIds = selected.map(space => space.id);
   const embedding = ctx.embedding ?? await loadEmbedding(db, rights.tenant_id);
   const key = textKey(input.q);
@@ -295,7 +302,7 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
     const returned = [...pinned, ...hits].map(({ id, rev, matched_by, similarity }, index) => ({
       id, rev, recalled: !browse, rank: index + 1, matched_by, similarity, pinned: index < pinned.length
     }));
-    void logRead(ctx, 'query', input.q, returned, degraded, durationMs);
+    void logRead(ctx, 'query', input.q, returned, degraded, { durationMs, project });
   }
   return result;
 }

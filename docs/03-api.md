@@ -219,6 +219,9 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 - `feedback` 按当前版本和类型计数，`noted_quality_feedback` 是当前版本带说明的质量反馈条数。console 的 `recalls_30d` 按租户和页面汇总最近 30 个 UTC 自然日（含今天）的 `page_recalls`，无记录时为 0。
 - `/page/related` 默认返回 `{items: [{id, title}]}`。传入 `include_reason: true` 时每项附最高优先级的 `reason`，其中 `tag` 另附共同标签数量 `shared_tag_count`。候选为调用者可见的有效页，排除当前页。先选标题在正文中出现的页（`reference`，标题至少 4 个字符，忽略大小写），再按共享标签数选页（`tag`），最后选共享项目的页（`project`）。同优先级按更新时间倒序、ID 升序排列。
 - query 与 read 异步写入访问日志。query 日志原样保存 `q`，并记录实际返回的 ID、版本和命中数。单独按 `kind` 筛选仍可归属。`project_only`、`has_negative_feedback`、`needs_review`、`cold` 或 `untagged` 为真时跳过记录。
+- MCP 和 REST 的查询访问日志在 `fields.project_status` 区分未传项目名（`omitted`）、已识别（`resolved`）和未找到（`unknown`）。只有已识别时才记录 `fields.project_id` 和查询时的 `fields.project_name`。未登记的名称不会写入这些字段。MCP 遇到未知项目会回退到普通查询，REST 仍返回 400，不产生该次查询的访问日志。
+- 在控制台「观测 → 日志 → 查询记录」展开一条查询，或通过 `/log/list`（`stream: access`、`type: query`）查看。项目字段沿用[访问日志的权限与保留期](#运行状态)。
+- 历史日志、内置 Agent 查询和 `read` 没有项目状态。统计项目提示使用率时，按渠道分组，在当前可见的成功查询中，仅统计带项目状态且查询文本非空的记录，计算 `resolved` 和 `unknown` 合计所占的比例。这个比例不涵盖未写入访问日志的请求。
 
 ### 页面复核
 
