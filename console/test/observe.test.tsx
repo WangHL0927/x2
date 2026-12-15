@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Status } from '@/api/types'
 import messages from '@/locales/zh-CN'
+import Logs from '@/pages/Observe/Logs'
 import Models from '@/pages/Observe/Models'
 
 vi.mock('@umijs/max', async () => ({
@@ -27,7 +28,7 @@ function Address() {
   return <output aria-label="URL">{pathname + search}</output>
 }
 
-function mount(entry: string) {
+function mount(entry: string, Page = Models) {
   vi.stubGlobal('MessageChannel', MessageChannel)
   return render(
     <QueryClientProvider
@@ -36,7 +37,7 @@ function mount(entry: string) {
       <ConfigProvider theme={{ token: { motion: false } }}>
         <App>
           <MemoryRouter initialEntries={[entry]}>
-            <Models />
+            <Page />
             <Address />
           </MemoryRouter>
         </App>
@@ -109,4 +110,46 @@ it('blocks an invalid absolute time and applies the corrected endpoints', async 
       to: new Date(2026, 2, 9, 11).toISOString()
     })
   )
+})
+
+it('opens job log details and returns a reopened cursor to the first batch with its filters', async () => {
+  const from = '2026-03-06T11:15:00.000Z'
+  const filters = { stream: 'job', type: 'job_finished', from, to: latest }
+  const first = { time: latest, type: 'job_finished', fields: { job_id: 'first-job' } }
+  const second = { ...first, fields: { job_id: 'second-job' } }
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    const { cursor, limit, ...requested } = body
+    if (path !== '/v1/log/list' || limit !== 20) throw new Error(path)
+    expect(requested).toEqual(filters)
+    return Response.json({
+      code: 0,
+      result:
+        cursor === 'second'
+          ? { items: [second], next_cursor: null }
+          : { items: [first], next_cursor: 'second' }
+    })
+  })
+
+  const entry = `/observe/logs?${new URLSearchParams(filters)}`
+  const { unmount } = mount(entry, Logs)
+  const next = { name: messages['log.next'] }
+  const previous = { name: messages['log.previous'] }
+  fireEvent.click(await screen.findByRole('button', next))
+  await screen.findByText(/second-job/)
+  fireEvent.click(screen.getByRole('button', { name: '展开行' }))
+  expect(
+    screen.getByText(JSON.stringify(second, null, 2), { normalizer: (value) => value })
+  ).toBeTruthy()
+  const shared = screen.getByLabelText('URL').textContent ?? ''
+  fireEvent.click(screen.getByRole('button', previous))
+  const firstSummary = JSON.stringify({ fields: first.fields })
+  await screen.findByText(firstSummary)
+  unmount()
+
+  mount(shared, Logs)
+  await screen.findByText(/second-job/)
+  fireEvent.click(screen.getByRole('button', { name: messages['log.first'] }))
+  await screen.findByText(firstSummary)
+  expect(screen.getByLabelText('URL').textContent).toBe(entry)
 })

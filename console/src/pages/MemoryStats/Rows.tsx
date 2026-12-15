@@ -1,4 +1,5 @@
 import { QuestionCircleOutlined } from '@ant-design/icons'
+import { Link } from '@umijs/max'
 import { Badge, Flex, Tooltip, Typography, theme } from 'antd'
 import Trend, { plotted } from '@/pages/Observe/TimeTrend'
 import { chartColorTokens } from '@/semantics'
@@ -10,23 +11,34 @@ export type SummaryItem = {
   title: string
   hint?: string
   value: string
-  wrap?: (value: React.ReactNode) => React.ReactNode
+  to?: string
 }
 
-/** The tab's headline numbers on one line; the rows below show the trends. */
+/** Headline metrics above the trend rows. */
 export const Summary: React.FC<{ items: SummaryItem[] }> = ({ items }) => (
   <div className="app-stats-summary">
-    {items.map(({ key, title, hint, value, wrap }) => (
-      <Flex key={key} align="baseline" gap="small">
-        <Typography.Text type="secondary">{title}</Typography.Text>
-        {hint && (
-          <Tooltip title={hint}>
-            <QuestionCircleOutlined aria-label={hint} />
-          </Tooltip>
-        )}
-        <span className="app-stats-number">{wrap ? wrap(value) : value}</span>
-      </Flex>
-    ))}
+    {items.map(({ key, title, hint, value, to }) => {
+      const content = (
+        <Flex key={key} vertical justify="space-between" className="h-full" gap={2}>
+          <Flex align="center" gap="small">
+            <Typography.Text type="secondary">{title}</Typography.Text>
+            {hint && (
+              <Tooltip title={hint}>
+                <QuestionCircleOutlined aria-label={hint} />
+              </Tooltip>
+            )}
+          </Flex>
+          <span className="app-stats-number">{value}</span>
+        </Flex>
+      )
+      return to ? (
+        <Link key={key} to={to}>
+          {content}
+        </Link>
+      ) : (
+        <div key={key}>{content}</div>
+      )
+    })}
   </div>
 )
 

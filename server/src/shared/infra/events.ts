@@ -125,8 +125,8 @@ function decodeCursor(cursor: string | undefined) {
   return [timestamp + offset, id];
 }
 
-async function query(db: Database, stream: Stream, { access, actorId, type, from, to, limit, cursor }: {
-  access: { tenant_id: string; read_space_ids: string[] }; actorId: string; type?: string;
+async function query(db: Database, stream: Stream, { access, actorId, type, worker, from, to, limit, cursor }: {
+  access: { tenant_id: string; read_space_ids: string[] }; actorId: string; type?: string; worker?: string;
   from: string; to: string;
   limit: number; cursor?: string;
 }) {
@@ -138,10 +138,11 @@ async function query(db: Database, stream: Stream, { access, actorId, type, from
     cross join lateral (select jsonb_strip_nulls(to_jsonb(r) - 'id' - 'tenant_id'${hidden[stream]}) as item) v
     where r.tenant_id = $1 and ${conditions[stream]}
       and r.time >= $3 and r.time < $4 and ($5::text is null or r.${stream === 'access' ? 'tool' : 'type'} = $5)
+      ${stream === 'job' ? 'and ($9::text is null or r.name = $9)' : ''}
       and ($6::timestamptz is null or (r.time, r.id) < ($6::timestamptz, $7::bigint))
     order by r.time desc, r.id desc limit $8`,
   [access.tenant_id, stream === 'audit' ? access.read_space_ids : actorId,
-    from, to, type ?? null, time, id, limit + 1]);
+    from, to, type ?? null, time, id, limit + 1, ...(stream === 'job' ? [worker ?? null] : [])]);
   const last = rows.length > limit ? rows[limit - 1] : undefined;
   return {
     items: rows.slice(0, limit).map(row => row.item),

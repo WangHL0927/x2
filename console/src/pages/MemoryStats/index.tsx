@@ -91,10 +91,14 @@ const MemoryStats: React.FC = () => {
           <DatetimeRangeSelector value={selection} onChange={updateRange} />
           <Button
             onClick={() =>
-              history.push(`/observe/logs${writeRangeSelection('stream=access', logRange)}`)
+              history.push(
+                `/observe/logs${writeRangeSelection(tab === 'retrieval' ? 'stream=access&type=query' : 'stream=access', logRange)}`
+              )
             }
           >
-            {formatMessage({ id: 'observe.viewLogs' })}
+            {tab === 'retrieval'
+              ? formatMessage({ id: 'status.searchLogs' })
+              : formatMessage({ id: 'observe.viewLogs' })}
           </Button>
         </Flex>
       }

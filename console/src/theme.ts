@@ -30,4 +30,4 @@ export const ThemeContext = createContext<{
 export const useTheme = () => useContext(ThemeContext)
 
 // Dialog widths: form for a few fields, wide for long text or multi-select.
-export const dialogWidth = { form: 480, wide: 640 } as const
+export const dialogWidth = { form: 480, wide: 640, editor: 1160 } as const

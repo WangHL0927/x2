@@ -1,8 +1,8 @@
-import { LinkOutlined } from '@ant-design/icons'
+import { DownOutlined, LinkOutlined, UpOutlined } from '@ant-design/icons'
 import { type ProColumns, type ProFormInstance, ProTable } from '@ant-design/pro-components'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, useIntl, useSearchParams } from '@umijs/max'
-import { Button, Empty, Flex, Tag, Tooltip } from 'antd'
+import { Button, Empty, Flex, Grid, Tag, Tooltip, Typography } from 'antd'
 import { useEffect, useRef } from 'react'
 import { useProjects } from '@/api/catalog'
 import { post } from '@/api/client'
@@ -11,65 +11,28 @@ import ConsolePage from '@/components/ConsolePage'
 import DatetimeRangeSelector from '@/components/DatetimeRangeSelector'
 import KindTag from '@/components/KindTag'
 import QueryError from '@/components/QueryError'
-import { operationLabels } from '@/labels'
+import { operationLabels, reviewReasonLabels } from '@/labels'
 import Section from '@/pages/Observe/Section'
 import { useObserveStatus } from '@/pages/Observe/useObserveStatus'
-import { type DraftState, type Kind, semanticLabels } from '@/semantics'
+import { semanticLabels } from '@/semantics'
 import { formatDateTime } from '@/utils/datetime'
-import { draftPageSize, listDrafts } from './queue'
+import { defaultFilter, draftListOptions, type Filters, type StateFilter } from './filters'
+import { draftPageSize } from './queue'
 import DraftStats from './Stats'
-
-type StateFilter = 'attention' | 'queued_human' | 'pending' | 'admitted' | 'rejected' | 'all'
-type Filters = {
-  state: StateFilter
-  q?: string
-  kind?: Kind[]
-  project?: string[]
-  submitter?: string[]
-}
-const defaultFilter = 'attention'
-const statesByFilter: Record<StateFilter, DraftState[] | undefined> = {
-  attention: undefined,
-  queued_human: ['queued_human'],
-  pending: ['pending'],
-  admitted: ['approved', 'merged'],
-  rejected: ['rejected'],
-  all: ['pending', 'queued_human', 'approved', 'merged', 'rejected']
-}
-
-function filtersFromSearch(
-  params: URLSearchParams,
-  semantics: ReturnType<typeof semanticLabels>
-): Filters {
-  const state = params.get('state')
-  return {
-    state: state && Object.hasOwn(statesByFilter, state) ? (state as StateFilter) : defaultFilter,
-    q: params.get('q')?.trim().slice(0, 512),
-    kind: (Object.keys(semantics.kind) as Kind[]).filter((kind) =>
-      params.getAll('kind').includes(kind)
-    ),
-    project: params.getAll('project'),
-    submitter: params.getAll('submitter')
-  }
-}
 
 const Drafts: React.FC = () => {
   const { formatMessage } = useIntl()
   const [params, setParams] = useSearchParams()
   const semantics = semanticLabels(formatMessage)
+  const reviewReasons = reviewReasonLabels(formatMessage)
   const operations = operationLabels(formatMessage)
   const fallbackTitle = formatMessage({ id: 'draft.untitled' })
   const unset = formatMessage({ id: 'common.unset' })
   const datetime = (date: string | null) => (date ? formatDateTime(date) : unset)
-  const filters = filtersFromSearch(params, semantics)
+  const { filters, page, options } = draftListOptions(params, semantics)
   const initialFilters = useRef(filters).current
   const { state: stateFilter, q, kind, project, submitter } = filters
-  const requestedPage = Number(params.get('page'))
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 2147483647
-      ? requestedPage
-      : 1
-  const detailSearch = params.size ? `?${new URLSearchParams({ from: params.toString() })}` : ''
+  const detailSearch = `?${new URLSearchParams({ from: params.toString() })}`
   const form = useRef<ProFormInstance<Filters> | undefined>(undefined)
 
   const status = useObserveStatus(['drafts'])
@@ -84,18 +47,8 @@ const Drafts: React.FC = () => {
     queryFn: ({ signal }) =>
       post<Items<Agent>>('/agent/list', {}, signal).then(({ result }) => result.items)
   })
-  const listFilters = {
-    attention: stateFilter === 'attention' ? true : undefined,
-    state: statesByFilter[stateFilter],
-    kind: kind?.length ? kind : undefined,
-    project: project?.length ? project : undefined,
-    q: q || undefined,
-    submitter: submitter?.length ? submitter : undefined
-  }
-  const listKey = ['drafts', page, listFilters]
   const drafts = useQuery({
-    queryKey: listKey,
-    queryFn: ({ signal }) => listDrafts(page, listFilters, signal),
+    ...options,
     placeholderData: keepPreviousData,
     refetchInterval: 30_000
   })
@@ -128,7 +81,8 @@ const Drafts: React.FC = () => {
   function updateFilters(values: Filters) {
     const next = new URLSearchParams(params)
     for (const key of ['page', 'state', 'q', 'kind', 'project', 'submitter']) next.delete(key)
-    if (values.state && values.state !== defaultFilter) next.set('state', values.state)
+    const state = values.state ?? stateFilter
+    if (state !== defaultFilter) next.set('state', state)
     if (values.q?.trim()) next.set('q', values.q.trim().slice(0, 512))
     for (const key of ['kind', 'project', 'submitter'] as const) {
       for (const value of values[key] ?? []) next.append(key, value)
@@ -166,15 +120,29 @@ const Drafts: React.FC = () => {
     }
   }
 
-  const columns: ProColumns<DraftSummary>[] = [
-    searchSelect('state', formatMessage({ id: 'draft.filter' }), [
-      { value: defaultFilter, label: formatMessage({ id: 'draft.needsAttention' }) },
-      { value: 'queued_human', label: semantics.draft_state.queued_human.label },
-      { value: 'pending', label: semantics.draft_state.pending.label },
-      { value: 'admitted', label: formatMessage({ id: 'draft.admittedFilter' }) },
-      { value: 'rejected', label: semantics.draft_state.rejected.label },
-      { value: 'all', label: formatMessage({ id: 'draft.all' }) }
-    ]),
+  const { md, xl } = Grid.useBreakpoint()
+  const compact = md === false
+  const queues: { value: StateFilter; label: string }[] = [
+    { value: defaultFilter, label: formatMessage({ id: 'draft.needsAttention' }) },
+    { value: 'errors', label: formatMessage({ id: 'draft.reviewError' }) },
+    { value: 'queued_human', label: semantics.draft_state.queued_human.label },
+    { value: 'pending', label: semantics.draft_state.pending.label },
+    { value: 'admitted', label: formatMessage({ id: 'draft.admittedFilter' }) },
+    { value: 'rejected', label: semantics.draft_state.rejected.label },
+    { value: 'all', label: formatMessage({ id: 'draft.all' }) }
+  ]
+  const counts = status.data?.sections.drafts.counts
+  const badges: Partial<Record<StateFilter, number>> =
+    counts && !status.error && !(q || kind?.length || project?.length || submitter?.length)
+      ? {
+          attention: counts.attention,
+          queued_human: counts.queued_human,
+          errors: Math.max(0, counts.attention - counts.queued_human),
+          pending: counts.processing
+        }
+      : {}
+  const searchColumns: ProColumns<DraftSummary>[] = [
+    ...(!xl ? [searchSelect('state', formatMessage({ id: 'draft.filter' }), queues)] : []),
     {
       title: formatMessage({ id: 'draft.search' }),
       dataIndex: 'q',
@@ -204,19 +172,93 @@ const Drafts: React.FC = () => {
       Array.from(submitterOptions, ([value, label]) => ({ value, label })),
       true,
       user.isPending || agents.isPending
-    ),
+    )
+  ]
+  const draftState = (draft: DraftSummary) =>
+    draft.state === 'pending' && draft.review_error !== null ? (
+      <Tag color="error">{formatMessage({ id: 'draft.reviewError' })}</Tag>
+    ) : (
+      <Tag color={semantics.draft_state[draft.state].color}>
+        {semantics.draft_state[draft.state].label}
+      </Tag>
+    )
+  const errorReason = (draft: DraftSummary) =>
+    draft.state === 'pending' &&
+    draft.review_error !== null && (
+      <Typography.Text type="secondary" className="wrap-anywhere">
+        {reviewReasons[draft.review_error] ?? reviewReasons.unknown}
+      </Typography.Text>
+    )
+  const draftTitle = (draft: DraftSummary) => {
+    const title = draft.title || fallbackTitle
+    const mergeLabel =
+      draft.merge_target_id && draft.merge_target_title
+        ? formatMessage({ id: 'draft.mergeTargetLink' }, { title: draft.merge_target_title })
+        : undefined
+    return (
+      <Flex align="center" gap="small">
+        <Tooltip title={title} trigger={['hover', 'focus']}>
+          <Link
+            className={compact ? 'wrap-anywhere' : 'app-draft-record-title'}
+            to={`/drafts/${draft.id}${detailSearch}`}
+          >
+            {title}
+          </Link>
+        </Tooltip>
+        {draft.merge_target_id && mergeLabel && (
+          <Tooltip title={mergeLabel}>
+            <Link to={`/memory/${draft.merge_target_id}`} aria-label={mergeLabel}>
+              <LinkOutlined aria-hidden="true" />
+            </Link>
+          </Tooltip>
+        )}
+      </Flex>
+    )
+  }
+  const draftKind = (draft: DraftSummary) => {
+    const kind = draft.proposed.kind ?? draft.target?.kind
+    return kind ? <KindTag kind={kind} /> : unset
+  }
+  const draftTimes = (draft: DraftSummary) => (
+    <Flex vertical>
+      <span>
+        {formatMessage({ id: 'draft.submittedAt' })} {datetime(draft.created_at)}
+      </span>
+      {draft.decided_at && (
+        <span>
+          {formatMessage({ id: 'draft.decidedAt' })} {datetime(draft.decided_at)}
+        </span>
+      )}
+    </Flex>
+  )
+
+  const compactColumn: ProColumns<DraftSummary> = {
+    title: formatMessage({ id: 'memory.title' }),
+    key: 'record',
+    search: false,
+    render: (_, draft) => (
+      <Flex vertical gap="small" className="wrap-anywhere">
+        {draftTitle(draft)}
+        <Flex gap="small" align="center" wrap>
+          {draftState(draft)}
+          {operations[draft.op]}
+          {draftKind(draft)}
+        </Flex>
+        {errorReason(draft)}
+        <Typography.Text>{draft.submitter?.name ?? unset}</Typography.Text>
+        <div>{draftTimes(draft)}</div>
+      </Flex>
+    )
+  }
+  const detailColumns: ProColumns<DraftSummary>[] = [
     {
       title: formatMessage({ id: 'draft.filter' }),
       key: 'stateLabel',
       search: false,
       render: (_, draft) => (
-        <Flex gap="small" wrap="wrap">
-          <Tag color={semantics.draft_state[draft.state].color}>
-            {semantics.draft_state[draft.state].label}
-          </Tag>
-          {draft.state === 'pending' && draft.review_error !== null && (
-            <Tag color="error">{formatMessage({ id: 'draft.reviewError' })}</Tag>
-          )}
+        <Flex vertical align="start" gap={4}>
+          {draftState(draft)}
+          {errorReason(draft)}
         </Flex>
       )
     },
@@ -231,29 +273,7 @@ const Drafts: React.FC = () => {
       key: 'title',
       search: false,
       width: '30%',
-      render: (_, draft) => {
-        const title = draft.title || fallbackTitle
-        const mergeLabel =
-          draft.merge_target_id && draft.merge_target_title
-            ? formatMessage({ id: 'draft.mergeTargetLink' }, { title: draft.merge_target_title })
-            : undefined
-        return (
-          <Flex align="center" gap="small">
-            <Tooltip title={title} trigger={['hover', 'focus']}>
-              <Link className="app-draft-record-title" to={`/drafts/${draft.id}${detailSearch}`}>
-                {title}
-              </Link>
-            </Tooltip>
-            {draft.merge_target_id && mergeLabel && (
-              <Tooltip title={mergeLabel}>
-                <Link to={`/memory/${draft.merge_target_id}`} aria-label={mergeLabel}>
-                  <LinkOutlined aria-hidden="true" />
-                </Link>
-              </Tooltip>
-            )}
-          </Flex>
-        )
-      }
+      render: (_, draft) => draftTitle(draft)
     },
     {
       title: formatMessage({ id: 'draft.submitter' }),
@@ -265,27 +285,14 @@ const Drafts: React.FC = () => {
       title: formatMessage({ id: 'page.kind' }),
       key: 'kindLabel',
       search: false,
-      render: (_, draft) => {
-        const kind = draft.proposed.kind ?? draft.target?.kind
-        return kind ? <KindTag kind={kind} /> : unset
-      }
+      render: (_, draft) => draftKind(draft)
     },
     {
       title: formatMessage({ id: 'draft.timestamps' }),
       key: 'timestamps',
+      width: 216,
       search: false,
-      render: (_, draft) => (
-        <Flex vertical>
-          <span>
-            {formatMessage({ id: 'draft.submittedAt' })} {datetime(draft.created_at)}
-          </span>
-          {draft.decided_at && (
-            <span>
-              {formatMessage({ id: 'draft.decidedAt' })} {datetime(draft.decided_at)}
-            </span>
-          )}
-        </Flex>
-      )
+      render: (_, draft) => draftTimes(draft)
     }
   ]
 
@@ -299,18 +306,44 @@ const Drafts: React.FC = () => {
   const showLoading = drafts.isPending || drafts.isPlaceholderData
 
   return (
-    <ConsolePage title={formatMessage({ id: 'menu.memory.drafts' })}>
+    <ConsolePage
+      title={formatMessage({ id: 'menu.memory.drafts' })}
+      tabActiveKey={stateFilter}
+      tabList={
+        xl
+          ? queues.map(({ value, label }) => ({
+              key: value,
+              tab: badges[value] === undefined ? label : `${label} ${badges[value]}`
+            }))
+          : undefined
+      }
+      onTabChange={(key) => updateFilters({ ...filters, state: key as StateFilter })}
+    >
       {projects.error && (
         <QueryError error={projects.error} retry={() => void projects.refetch()} />
       )}
       {drafts.error && <QueryError error={drafts.error} retry={() => void drafts.refetch()} />}
       <ProTable<DraftSummary, Filters>
         rowKey="id"
-        columns={columns}
+        headerTitle={
+          xl && !showLoading && !drafts.error
+            ? formatMessage({ id: 'draft.total' }, { count: total })
+            : false
+        }
+        toolBarRender={() =>
+          xl && items.length && !drafts.error
+            ? [
+                <Link key="first" to={`/drafts/${items[0].id}${detailSearch}`}>
+                  {formatMessage({ id: 'draft.start' })}
+                </Link>
+              ]
+            : []
+        }
+        columns={[...searchColumns, ...(compact ? [compactColumn] : detailColumns)]}
         dataSource={items}
         size="small"
         tableLayout="fixed"
-        scroll={{ x: 960 }}
+        scroll={compact ? undefined : { x: 880 }}
         loading={showLoading}
         formRef={form}
         form={{
@@ -324,8 +357,21 @@ const Drafts: React.FC = () => {
             })
           }
         }}
-        search={{ labelWidth: 'auto' }}
-        onSubmit={updateFilters}
+        search={{
+          labelWidth: 'auto',
+          ...(compact && {
+            collapseRender: (collapsed: boolean) => (
+              <Button
+                type="text"
+                size="small"
+                aria-label={formatMessage({ id: 'memory.filters' })}
+                aria-expanded={!collapsed}
+                icon={collapsed ? <DownOutlined /> : <UpOutlined />}
+              />
+            )
+          })
+        }}
+        onSubmit={(values) => updateFilters({ ...values, state: xl ? stateFilter : values.state })}
         onReset={() => clearFilters()}
         options={{ reload: () => void drafts.refetch(), density: false, setting: false }}
         locale={{
@@ -354,6 +400,7 @@ const Drafts: React.FC = () => {
             )
         }}
         pagination={{
+          simple: compact,
           current: page,
           pageSize: draftPageSize,
           total,

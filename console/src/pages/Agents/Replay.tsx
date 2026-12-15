@@ -1,16 +1,20 @@
-import { Link, useIntl, useParams } from '@umijs/max'
-import { Card, Descriptions, Tag } from 'antd'
+import { Link, useIntl, useParams, useSearchParams } from '@umijs/max'
+import { Card, Descriptions, Result, Tag } from 'antd'
+import { ApiError } from '@/api/client'
 import ConsolePage from '@/components/ConsolePage'
 import ConversationReplay, { useConversationReplay } from '@/components/ConversationReplay'
 import { replayRuns } from '@/components/ConversationReplay/messages'
 import { builtinAgentLabel } from '@/labels'
 import { semanticLabels } from '@/semantics'
+import { historyPaginationParams, readHistoryPagination } from './historyPagination'
 
 const Replay: React.FC = () => {
   const { id } = useParams()
+  const [params] = useSearchParams()
   const { formatMessage, formatNumber } = useIntl()
   const query = useConversationReplay(id)
   const data = query.data
+  const missing = !data && query.error instanceof ApiError && query.error.status === 404
   const runs = data ? replayRuns(data) : []
   const latest = runs.at(-1)
   const labels = semanticLabels(formatMessage)
@@ -87,18 +91,42 @@ const Replay: React.FC = () => {
   const name = data
     ? builtinAgentLabel(data.agent_name, formatMessage)
     : formatMessage({ id: 'agent.replay' })
+  const agentTitle = formatMessage({ id: 'menu.agents' })
+  const { page, rows } = readHistoryPagination(params)
+  const historySearch =
+    data && params.get('agent_id') === data.agent_id
+      ? historyPaginationParams(page, rows).toString()
+      : ''
   return (
     <ConsolePage
       title={name}
       breadcrumb={{
         items: [
-          { title: <Link to="/agents">{formatMessage({ id: 'menu.agents' })}</Link> },
-          ...(data ? [{ title: <Link to={`/agents/${data.agent_id}`}>{name}</Link> }] : []),
+          { title: <Link to="/agents">{agentTitle}</Link> },
+          ...(data
+            ? [
+                {
+                  title: (
+                    <Link to={{ pathname: `/agents/${data.agent_id}`, search: historySearch }}>
+                      {name}
+                    </Link>
+                  )
+                }
+              ]
+            : []),
           { title: formatMessage({ id: 'agent.replay' }) }
         ]
       }}
     >
-      <ConversationReplay query={query} runs={runs} side={info} />
+      {missing ? (
+        <Result
+          status="404"
+          title={formatMessage({ id: 'common.notFound' })}
+          extra={<Link to="/agents">{agentTitle}</Link>}
+        />
+      ) : (
+        <ConversationReplay query={query} runs={runs} side={info} />
+      )}
     </ConsolePage>
   )
 }

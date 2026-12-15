@@ -15,6 +15,7 @@ export type BoardCard = {
 export type EndedBoardCard = BoardCard & { reason: 'deleted' | 'expired'; ended_at: string }
 
 export type BoardSet = {
+  create_only?: boolean
   space: string
   key: string
   name?: string

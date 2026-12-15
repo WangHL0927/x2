@@ -162,3 +162,16 @@ test('board 3 hourly metrics retains recent history and cursors and removes old 
   ]);
   assert.deepEqual(await f.db.query('select session_id from board_cursor'), [{ session_id: session.session_id }]);
 });
+
+test('concurrent create-only posts preserve the first active card and allow reusing an ended key', async t => {
+  const f = await retrievalFixture(t);
+  const create = (text: string) => f.post('board/set', { ...card('same', text), create_only: true });
+  const responses = await Promise.all([create('one'), create('two')]);
+  assert.deepEqual(responses.map(r => r.statusCode).sort(), [200, 409]);
+  assert.equal(responses.find(r => r.statusCode === 409)!.json().details.reason, 'board_card_exists');
+  const saved = responses.find(r => r.statusCode === 200)!.json().result;
+  assert.deepEqual((await f.result('board/list', {})).items, [saved]);
+  assert.equal((await f.result('board/set', card('same', 'edited'))).text, 'edited');
+  await f.result('board/delete', { key: 'same' });
+  assert.equal((await create('replacement')).json().result.text, 'replacement');
+});

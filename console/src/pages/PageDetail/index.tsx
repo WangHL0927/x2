@@ -1,6 +1,6 @@
-import { EllipsisOutlined } from '@ant-design/icons'
+import { EditOutlined, EllipsisOutlined, MessageOutlined } from '@ant-design/icons'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useIntl, useParams, useSearchParams } from '@umijs/max'
+import { Link, useIntl, useLocation, useNavigate, useParams, useSearchParams } from '@umijs/max'
 import {
   Alert,
   App,
@@ -21,36 +21,61 @@ import {
   Tooltip,
   Typography
 } from 'antd'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { conversationByDraft } from '@/api/agent'
 import { useSpaces } from '@/api/catalog'
-import { ApiError, post } from '@/api/client'
-import { getPage, retractPage, setPageKind, submitQualityFeedback } from '@/api/pages'
+import { ApiError } from '@/api/client'
+import {
+  confirmPageReview,
+  getPage,
+  retractPage,
+  setPageKind,
+  submitQualityFeedback
+} from '@/api/pages'
 import { getSession } from '@/api/session'
 import { useTaskCreation } from '@/api/tasks'
-import type { Page, QualityFeedbackType, RelatedPage } from '@/api/types'
+import type { Page, QualityFeedbackType, ReviewSnapshot } from '@/api/types'
 import ConsolePage from '@/components/ConsolePage'
 import Exception from '@/components/Exception'
 import KindTag from '@/components/KindTag'
 import Markdown from '@/components/Markdown'
 import QueryError from '@/components/QueryError'
-import { TaskCreated, TaskError } from '@/components/TaskNotice'
+import { CorrectionLink, TaskCreated, TaskError } from '@/components/TaskNotice'
 import { formatRequestError, formatSpace, requestErrorType, reviewReasonLabels } from '@/labels'
 import submissionText from '@/locales/zh-CN'
 import { semanticLabels } from '@/semantics'
 import { formatDateTime } from '@/utils/datetime'
+import PageEditor from './PageEditor'
+import PageOutline from './PageOutline'
 import PageTags from './PageTags'
+import RelatedMemories, { readingPath } from './RelatedMemories'
+import { usePageEdits } from './usePageEdits'
 import './style.css'
 import { dialogWidth } from '@/theme'
 
 type Props = { id: string }
 const qualityTypes = ['wrong', 'stale', 'conflict', 'superseded'] as const
 
+function isReviewStale(error: unknown) {
+  return (
+    error instanceof ApiError && error.status === 409 && error.details?.reason === 'review_stale'
+  )
+}
+
 const PageContent: React.FC<Props> = ({ id }) => {
   const { formatMessage } = useIntl()
-  const narrow = Grid.useBreakpoint().sm === false
+  const { sm, lg } = Grid.useBreakpoint()
+  const narrow = sm === false
+  const article = useRef<HTMLDivElement>(null)
   const [params] = useSearchParams()
-  const listSearch = new URLSearchParams(params.get('from') ?? '').toString()
+  const navigate = useNavigate()
+  const state = useLocation().state as { conversationId?: string } | null
+  const fromChat =
+    typeof state?.conversationId === 'string' && /^[a-f0-9-]{36}$/i.test(state.conversationId)
+  const from = new URLSearchParams(params.get('from') ?? '')
+  const listSearch = from.toString()
+  const reviewQueue = from.get('review') === '1' ? `/memory?${listSearch}` : '/memory?review=1'
+  const [reviewSnapshot, setReviewSnapshot] = useState<ReviewSnapshot | null>(null)
   const [feedbackRev, setFeedbackRev] = useState<number | null>(null)
   const [feedbackType, setFeedbackType] = useState<QualityFeedbackType>('wrong')
   const [feedbackNote, setFeedbackNote] = useState('')
@@ -68,26 +93,49 @@ const PageContent: React.FC<Props> = ({ id }) => {
     queryKey: ['draft-conversation', draftId],
     queryFn: draftId ? ({ signal }) => conversationByDraft(draftId, signal) : skipToken
   })
-  const related = useQuery({
-    queryKey: ['page-related', id, page?.rev],
-    enabled: Boolean(page && page.status !== 'deleted'),
-    queryFn: ({ signal }) =>
-      post<{ items: RelatedPage[] }>('/page/related', { id }, signal).then(
-        ({ result }) => result.items
-      )
-  })
+  const path = readingPath(id, params)
+  const related = page && page.status !== 'deleted' && !current.error && (
+    <RelatedMemories page={page} link={path.link} desktop={Boolean(lg)} />
+  )
   const spaces = useSpaces()
   const canRetract =
+    !current.isError &&
+    !spaces.isError &&
     page &&
     page.status !== 'deleted' &&
     spaces.data?.some(({ access, space }) => access === 'write' && space === page.space)
   const showTasks = canRetract && page?.status === 'active'
+  const edits = usePageEdits(page, Boolean(showTasks))
   const task = useTaskCreation()
   const [correctOpen, setCorrectOpen] = useState(false)
   const [instruction, setInstruction] = useState('')
   const client = useQueryClient()
   const { message } = App.useApp()
   const reasonLabels = reviewReasonLabels(formatMessage)
+  const review = page?.review
+  const canConfirmReview = Boolean(showTasks && review?.needs_review)
+  const confirmReview = useMutation({
+    mutationFn: (snapshot: ReviewSnapshot) => confirmPageReview(id, snapshot),
+    onSuccess: async (result) => {
+      setReviewSnapshot(null)
+      await client.cancelQueries({ queryKey: ['page', id] })
+      client.setQueryData<Page>(['page', id], (previous) =>
+        previous ? { ...previous, review: result } : previous
+      )
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['page', id] }),
+        client.invalidateQueries({ queryKey: ['memory'] }),
+        client.invalidateQueries({ queryKey: ['status'] })
+      ])
+    },
+    onError: async (error) => {
+      if (isReviewStale(error)) {
+        setReviewSnapshot(null)
+        await current.refetch()
+      }
+    }
+  })
+  const reviewStale = isReviewStale(confirmReview.error)
   const feedback = useMutation({
     mutationFn: (rev: number) => submitQualityFeedback(id, rev, feedbackType, feedbackNote),
     onSuccess: async () => {
@@ -175,14 +223,38 @@ const PageContent: React.FC<Props> = ({ id }) => {
     superseded: formatMessage({ id: 'feedback.superseded' })
   }
 
-  if (failed === 403) {
-    return <Exception status="403" />
-  }
-  if (failed === 400 || failed === 404) {
-    return <Exception status="404" />
+  if (failed === 400) return <Exception status="404" />
+  const inaccessible = failed === 403 || failed === 404
+  const editor = edits.editor && (
+    <PageEditor
+      {...edits.editor}
+      current={inaccessible ? undefined : page}
+      writable={Boolean(showTasks)}
+      copyOnly={inaccessible}
+      close={edits.close}
+    />
+  )
+  if (inaccessible) {
+    return (
+      <>
+        {editor}
+        <Exception status={failed === 403 ? '403' : '404'} />
+      </>
+    )
   }
   const negativeFeedback = qualityTypes.some((type) => (page?.feedback[type] ?? 0) > 0)
   const notedFeedback = (page?.noted_quality_feedback ?? 0) > 0
+  let reviewTitle = negativeFeedback
+    ? semantics.negativeFeedback.label
+    : formatMessage({ id: 'review.needs_review' })
+  if (review?.needs_review) {
+    reviewTitle = formatMessage({ id: 'review.needs_review' })
+  } else if (review) {
+    reviewTitle =
+      review.confirmed_at && (negativeFeedback || page?.latest_correction)
+        ? formatMessage({ id: 'review.confirmed' })
+        : formatMessage({ id: 'review.history' })
+  }
   const feedbackSummary = qualityTypes
     .filter((type) => (page?.feedback[type] ?? 0) > 0)
     .map((type) => `${feedbackLabels[type]} ×${page?.feedback[type]}`)
@@ -193,8 +265,13 @@ const PageContent: React.FC<Props> = ({ id }) => {
     (page.origin.kind === 'draft' ? (
       <Flex vertical align="start">
         <Tooltip title={evidence}>
-          <Link to={`/drafts/${page.origin.draft_id}`}>{page.origin.submitter?.name ?? unset}</Link>
+          <Link to={`/drafts/${page.origin.draft_id}`}>
+            {formatMessage({ id: 'page.sourceDraft' })}
+          </Link>
         </Tooltip>
+        {page.origin.submitter && (
+          <Typography.Text type="secondary">{page.origin.submitter.name}</Typography.Text>
+        )}
         {conversation.data && (
           <Link to={`/agents/conversations/${conversation.data.id}`}>
             {formatMessage({ id: 'page.reviewProcess' })}
@@ -226,7 +303,7 @@ const PageContent: React.FC<Props> = ({ id }) => {
         )}
       </>
     ) : undefined
-  return (
+  const content = (
     <ConsolePage
       title={
         <span className="app-doc-title">
@@ -237,6 +314,22 @@ const PageContent: React.FC<Props> = ({ id }) => {
       className="app-doc"
       breadcrumb={{
         items: [
+          ...(fromChat
+            ? [
+                {
+                  title: (
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<MessageOutlined aria-hidden />}
+                      onClick={() => navigate(-1)}
+                    >
+                      {formatMessage({ id: 'chat.back' })}
+                    </Button>
+                  )
+                }
+              ]
+            : []),
           {
             title: (
               <Link to={listSearch ? `/memory?${listSearch}` : '/memory'}>
@@ -244,17 +337,39 @@ const PageContent: React.FC<Props> = ({ id }) => {
               </Link>
             )
           },
+          ...(path.start
+            ? [{ title: <Link to={path.start}>{formatMessage({ id: 'page.readingStart' })}</Link> }]
+            : []),
+          ...(path.previous
+            ? [
+                {
+                  title: (
+                    <Link to={path.previous}>{formatMessage({ id: 'page.previousPage' })}</Link>
+                  )
+                }
+              ]
+            : []),
           { title }
         ]
       }}
       tags={narrow ? undefined : tags}
       extra={
         page && (
-          <Flex gap="small" wrap="wrap">
+          <Flex gap={narrow ? 4 : 'small'} wrap="wrap">
+            {showTasks && (
+              <Button
+                type="primary"
+                icon={narrow ? undefined : <EditOutlined aria-hidden />}
+                disabled={edits.checking || setKind.isPending || retract.isPending}
+                onClick={() => edits.open()}
+              >
+                {formatMessage({ id: 'edit.open' })}
+              </Button>
+            )}
             {showTasks && (
               <Tooltip title={formatMessage({ id: 'task.correctHint' })}>
                 <Button disabled={task.isPending} onClick={openCorrection}>
-                  {formatMessage({ id: 'page.organize' })}
+                  {formatMessage({ id: 'task.correct' })}
                 </Button>
               </Tooltip>
             )}
@@ -310,8 +425,8 @@ const PageContent: React.FC<Props> = ({ id }) => {
       <Modal
         open={Boolean(showTasks && correctOpen)}
         width={dialogWidth.wide}
-        title={formatMessage({ id: 'page.organize' })}
-        okText={formatMessage({ id: 'page.organize' })}
+        title={formatMessage({ id: 'task.correct' })}
+        okText={formatMessage({ id: 'task.correct' })}
         okButtonProps={{ disabled: !instruction.trim() && !notedFeedback }}
         confirmLoading={task.isPending}
         onOk={() =>
@@ -404,11 +519,59 @@ const PageContent: React.FC<Props> = ({ id }) => {
           />
         )}
       </Modal>
+      <Modal
+        title={formatMessage({ id: 'review.confirm' })}
+        open={reviewSnapshot !== null}
+        width={dialogWidth.form}
+        okText={formatMessage({ id: 'review.confirm' })}
+        okButtonProps={{ disabled: !showTasks }}
+        confirmLoading={confirmReview.isPending}
+        onCancel={() => {
+          if (!confirmReview.isPending) setReviewSnapshot(null)
+        }}
+        onOk={() => {
+          if (reviewSnapshot && showTasks) confirmReview.mutate(reviewSnapshot)
+        }}
+      >
+        <Typography.Paragraph>{formatMessage({ id: 'review.confirmHelp' })}</Typography.Paragraph>
+        {confirmReview.error && !reviewStale && (
+          <Alert
+            type="error"
+            showIcon
+            title={formatRequestError(confirmReview.error, formatMessage)}
+          />
+        )}
+      </Modal>
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={16}>
           <div className="app-stack">
-            {task.isSuccess && <TaskCreated />}
-            {task.error && !correctOpen && <TaskError error={task.error} />}
+            {showTasks &&
+              !edits.editor &&
+              edits.copies.map((copy) => (
+                <Alert
+                  key={copy.key}
+                  type="info"
+                  showIcon
+                  title={formatMessage(
+                    { id: 'edit.available' },
+                    { date: formatDateTime(new Date(copy.updated)), rev: copy.rev }
+                  )}
+                  action={
+                    <Button size="small" onClick={() => edits.open(copy)}>
+                      {formatMessage({ id: 'edit.keep' })}
+                    </Button>
+                  }
+                />
+              ))}
+            {showTasks && edits.unidentified && (
+              <Alert type="warning" showIcon title={formatMessage({ id: 'edit.identity' })} />
+            )}
+            {task.variables?.kind === 'correct' && task.isSuccess && (
+              <TaskCreated kind={task.variables.kind} id={task.data?.id} />
+            )}
+            {task.variables?.kind === 'correct' && task.error && !correctOpen && (
+              <TaskError error={task.error} />
+            )}
             {retract.error && (
               <Alert
                 type="error"
@@ -435,7 +598,7 @@ const PageContent: React.FC<Props> = ({ id }) => {
                   page.superseded_by.status === 'deleted' ? (
                     formatMessage({ id: 'task.supersededDeleted' })
                   ) : (
-                    <Link to={`/memory/${page.superseded_by.id}`}>
+                    <Link to={path.link(page.superseded_by.id)}>
                       {formatMessage(
                         { id: 'task.superseded' },
                         { target: page.superseded_by.title }
@@ -445,88 +608,169 @@ const PageContent: React.FC<Props> = ({ id }) => {
                 }
               />
             )}
+            {reviewStale && (
+              <Alert type="warning" showIcon title={formatMessage({ id: 'review.stale' })} />
+            )}
             {page && (
               <>
-                {negativeFeedback && (
+                {(review?.needs_review ||
+                  review?.confirmed_at ||
+                  negativeFeedback ||
+                  page.latest_correction) && (
                   <Alert
-                    type={semantics.negativeFeedback.color}
+                    type={
+                      review?.needs_review === false ? 'info' : semantics.negativeFeedback.color
+                    }
                     showIcon
-                    title={semantics.negativeFeedback.label}
-                    action={
-                      showTasks && (
-                        <Tooltip title={formatMessage({ id: 'task.correctHint' })}>
-                          <Button size="small" disabled={task.isPending} onClick={openCorrection}>
-                            {formatMessage({ id: 'page.organize' })}
+                    title={reviewTitle}
+                    description={
+                      <Flex vertical gap="small" align="start" className="wrap-anywhere">
+                        {negativeFeedback && <span>{feedbackSummary}</span>}
+                        {page.latest_correction && (
+                          <CorrectionLink correction={page.latest_correction} />
+                        )}
+                        {review?.confirmed_at && (
+                          <Typography.Text type="secondary">
+                            {review.needs_review || (!negativeFeedback && !page.latest_correction)
+                              ? formatMessage(
+                                  { id: 'review.previousConfirmation' },
+                                  {
+                                    name: review.confirmed_by ?? unset,
+                                    time: formatDateTime(review.confirmed_at)
+                                  }
+                                )
+                              : formatMessage(
+                                  { id: 'review.confirmation' },
+                                  {
+                                    name: review.confirmed_by ?? unset,
+                                    time: formatDateTime(review.confirmed_at)
+                                  }
+                                )}
+                          </Typography.Text>
+                        )}
+                        {canConfirmReview && review && (
+                          <Button
+                            disabled={current.isError || confirmReview.isPending}
+                            onClick={() => {
+                              confirmReview.reset()
+                              setReviewSnapshot(review.snapshot)
+                            }}
+                          >
+                            {formatMessage({ id: 'review.confirm' })}
                           </Button>
-                        </Tooltip>
-                      )
+                        )}
+                        {review?.confirmed_at && !review.needs_review && (
+                          <Link to={reviewQueue}>
+                            {formatMessage({ id: 'review.backToQueue' })}
+                          </Link>
+                        )}
+                      </Flex>
                     }
                   />
                 )}
                 <Card variant="borderless" className="app-doc-body">
-                  <Markdown body={page.body} title={page.title} withToc />
+                  <Flex vertical gap="middle">
+                    {!lg && <PageOutline key={page.rev} article={article} compact />}
+                    <div ref={article}>
+                      <Markdown
+                        body={page.body}
+                        title={page.title}
+                        withToc
+                        linkMemory={path.link}
+                      />
+                    </div>
+                    {page.status === 'active' && (
+                      <Link
+                        className="self-start"
+                        to="/chat"
+                        state={{
+                          memory: { pageId: id, title: page.title }
+                        }}
+                      >
+                        <MessageOutlined aria-hidden /> {formatMessage({ id: 'memory.ask' })}
+                      </Link>
+                    )}
+                  </Flex>
                 </Card>
-                {Boolean(related.data?.length) && (
-                  <Card variant="borderless" title={formatMessage({ id: 'page.related' })}>
-                    <ul className="app-results">
-                      {related.data?.map(({ id, title }) => (
-                        <li key={id}>
-                          <Link to={`/memory/${id}${params.size ? `?${params}` : ''}`}>
-                            {title}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </Card>
-                )}
+                {!lg && related}
               </>
             )}
           </div>
         </Col>
         {page && (
-          <Col xs={24} lg={8} className="conversation-replay-side">
-            <Card variant="borderless" title={formatMessage({ id: 'page.info' })}>
-              <Descriptions
-                column={1}
+          <Col xs={24} lg={8} className="memory-detail-side">
+            <div className="app-stack">
+              {lg && <PageOutline key={page.rev} article={article} />}
+              {lg && related}
+              <Card
                 size="small"
-                items={[
-                  {
-                    key: 'projects',
-                    label: formatMessage({ id: 'memory.project' }),
-                    children:
-                      page.projects.join(formatMessage({ id: 'common.listSeparator' })) || unset
-                  },
-                  ...(showSpace
-                    ? [
-                        {
-                          key: 'space',
-                          label: formatMessage({ id: 'memory.space' }),
-                          children: formatSpace(page.space, formatMessage)
-                        }
-                      ]
-                    : []),
-                  { key: 'rev', label: formatMessage({ id: 'page.version' }), children: page.rev },
-                  {
-                    key: 'updatedAt',
-                    label: formatMessage({ id: 'page.updatedAt' }),
-                    children: formatDateTime(page.updated_at)
-                  },
-                  {
-                    key: 'recalls',
-                    label: formatMessage({ id: 'page.recalls30d' }),
-                    children: page.recalls_30d
-                  },
-                  { key: 'source', label: formatMessage({ id: 'page.source' }), children: origin },
-                  {
-                    key: 'tags',
-                    label: formatMessage({ id: 'page.tags' }),
-                    children: (
-                      <PageTags
-                        page={page}
-                        editable={Boolean(showTasks)}
-                        actions={
-                          showTasks && (
-                            <>
+                variant="borderless"
+                title={formatMessage({ id: 'page.provenance' })}
+              >
+                <Descriptions
+                  column={1}
+                  size="small"
+                  items={[
+                    {
+                      key: 'source',
+                      label: formatMessage({ id: 'page.source' }),
+                      children: origin
+                    },
+                    {
+                      key: 'rev',
+                      label: formatMessage({ id: 'page.version' }),
+                      children: page.rev
+                    },
+                    {
+                      key: 'updatedAt',
+                      label: formatMessage({ id: 'page.updatedAt' }),
+                      children: formatDateTime(page.updated_at)
+                    }
+                  ]}
+                />
+              </Card>
+              <Card size="small" variant="borderless" title={formatMessage({ id: 'page.info' })}>
+                <Descriptions
+                  column={1}
+                  size="small"
+                  items={[
+                    {
+                      key: 'projects',
+                      label: formatMessage({ id: 'memory.project' }),
+                      children:
+                        page.projects.join(formatMessage({ id: 'common.listSeparator' })) || unset
+                    },
+                    ...(showSpace
+                      ? [
+                          {
+                            key: 'space',
+                            label: formatMessage({ id: 'memory.space' }),
+                            children: formatSpace(page.space, formatMessage)
+                          }
+                        ]
+                      : []),
+                    {
+                      key: 'recalls',
+                      label: formatMessage({ id: 'page.recalls30d' }),
+                      children: page.recalls_30d
+                    },
+                    {
+                      key: 'tags',
+                      label: formatMessage({ id: 'page.tags' }),
+                      children: (
+                        <PageTags
+                          page={page}
+                          editable={Boolean(showTasks)}
+                          notice={
+                            task.variables?.kind === 'refresh_tags' &&
+                            (task.isSuccess ? (
+                              <TaskCreated kind={task.variables.kind} id={task.data?.id} />
+                            ) : task.error ? (
+                              <TaskError error={task.error} />
+                            ) : null)
+                          }
+                          actions={
+                            showTasks && (
                               <Tooltip title={formatMessage({ id: 'task.refreshTagsHint' })}>
                                 <Button
                                   size="small"
@@ -541,25 +785,25 @@ const PageContent: React.FC<Props> = ({ id }) => {
                                   {formatMessage({ id: 'task.refresh_tags' })}
                                 </Button>
                               </Tooltip>
-                              {task.variables?.kind === 'refresh_tags' && task.isSuccess && (
-                                <TaskCreated />
-                              )}
-                              {task.variables?.kind === 'refresh_tags' && task.error && (
-                                <TaskError error={task.error} />
-                              )}
-                            </>
-                          )
-                        }
-                      />
-                    )
-                  }
-                ]}
-              />
-            </Card>
+                            )
+                          }
+                        />
+                      )
+                    }
+                  ]}
+                />
+              </Card>
+            </div>
           </Col>
         )}
       </Row>
     </ConsolePage>
+  )
+  return (
+    <>
+      {editor}
+      {content}
+    </>
   )
 }
 

@@ -28,11 +28,41 @@ export const indexFailed = (model = '$1') =>
 export const qualityTypes = "('wrong', 'stale', 'conflict', 'superseded')";
 export const hasNegativeFeedback = `exists (select 1 from feedback f where f.page_id = p.id and f.rev = p.rev
   and f.type in ${qualityTypes})`;
-export const needsReview = `(${hasNegativeFeedback} or coalesce((
-  select t.state = 'failed' or t.result @> '{"no_change": true}'
-  from task t where t.kind = 'correct' and t.space_id = p.space_id and t.page_ids @> array[p.id]
-  order by t.created_at desc, t.id desc limit 1
-), false))`;
+// Feedback belongs to a revision. An acknowledged correction stays acknowledged across edits,
+// but retrying the same task can produce a new generation. Select the newest task before testing its outcome.
+export const pageReviewState = `
+  select f.total as feedback_total, c.id as correction_id, c.generation as correction_generation,
+    r.confirmed_by, r.confirmed_at,
+    case when c.id is not null then jsonb_build_object('id', c.id, 'outcome', c.outcome) end as latest_correction,
+    jsonb_build_object('rev', p.rev, 'feedback_total', f.total,
+      'correction_id', c.id, 'correction_generation', c.generation) as snapshot,
+    p.status = 'active' and (
+      (f.total > 0 and (r.rev is distinct from p.rev or r.feedback_total is distinct from f.total))
+      or (c.id is not null and (r.correction_id is distinct from c.id
+        or r.correction_generation is distinct from c.generation))
+    ) as needs_review
+  from (select count(*)::int as total from feedback f
+    where f.page_id = p.id and f.rev = p.rev and f.type in ${qualityTypes}) f
+  left join (
+    select t.id, t.generation, case when t.state = 'failed' then 'failed'
+      when t.result @> '{"no_change": true}' then 'no_change' end as outcome
+    from task t where t.kind = 'correct' and t.space_id = p.space_id and t.page_ids[1] = p.id
+    order by t.created_at desc, t.id desc limit 1
+  ) c on c.outcome is not null
+  left join page_reviews r on r.page_id = p.id`;
+export const needsReview = `(select review.needs_review from lateral (${pageReviewState}) review)`;
+
+export function coldPageWindow(now: Date): [Date, Date] {
+  return [new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000), now];
+}
+
+export const coldPagePredicate = (alias: string, from: string, to: string) =>
+  `(${alias}.created_at < ${from} and not exists (
+    select 1 from metric_page m where m.name = 'page_recalls' and m.value > 0
+      and m.time between ${from} and ${to} and m.labels->>'page_id' = ${alias}.id::text
+  ))`;
+
+export const untaggedPagePredicate = (alias: string) => `cardinality(${alias}.tags) = 0`;
 
 // Retrieval attribution, with the same whitespace definition used for browsing in textKey.
 export const queryWhitespace = String.raw`U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'`;

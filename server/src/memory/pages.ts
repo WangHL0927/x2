@@ -8,15 +8,16 @@ import { projectByName } from '../catalog/index.ts';
 import type { Context, PrincipalRef } from '../access/index.ts';
 import type { Database } from '../shared/index.ts';
 import { ApiError, notFound } from '../shared/index.ts';
-import { idInput, parse } from '../shared/index.ts';
+import { parse } from '../shared/index.ts';
 import type { Kind } from '../shared/index.ts';
 import { loadEmbedding, EmbeddingError } from '../ai/index.ts';
 import type { Embedding } from '../ai/index.ts';
 import { enqueueTask } from '../tasks/index.ts';
 import { textKey } from '../shared/index.ts';
 import { events } from '../shared/index.ts';
-import { feedbackBatchInput, feedbackItemInput, feedbackRequestIdPattern, memoryQueryInput, queryInput, readInput } from './inputs.ts';
-import { hasNegativeFeedback, needsReview, qualityTypes, queryWhitespace } from '../shared/index.ts';
+import { feedbackBatchInput, feedbackItemInput, feedbackRequestIdPattern, memoryQueryInput, queryInput, readInput, relatedInput } from './inputs.ts';
+import { hasNegativeFeedback, needsReview, pageReviewState, qualityTypes, queryWhitespace } from '../shared/index.ts';
+import { coldPagePredicate, coldPageWindow, untaggedPagePredicate } from '../shared/index.ts';
 
 const jieba = Jieba.withDict(dict);
 
@@ -95,6 +96,8 @@ type Hit = Pick<Page, 'id' | 'rev' | 'space_id' | 'title' | 'body' | 'kind' | 'u
   source_type?: string | null;
   observed_at?: string[] | null;
   has_negative_feedback?: boolean;
+  needs_review?: boolean;
+  latest_correction?: { id: string; outcome: 'failed' | 'no_change' } | null;
   change?: 'created' | 'updated';
   absorbed_count?: number;
 };
@@ -106,15 +109,18 @@ export function queryTerms(text: string) {
 
 async function searchMatches(db: Database, spaceIds: string[],
   input: Omit<z.infer<typeof memoryQueryInput>, 'spaces' | 'project' | 'q'>,
-  projectId: string | null, mode: 'memory' | 'review' | 'console', terms: string[], titleQuery: string,
-  embedding: Embedding, vector: number[] | null, browse: boolean, excludeIds: string[] = [], readableSpaceIds = spaceIds) {
+  projectId: string | null, mode: 'memory' | 'review' | 'httpUser' | 'httpAgent', terms: string[], titleQuery: string,
+  embedding: Embedding, vector: number[] | null, browse: boolean, excludeIds: string[] = [], readableSpaceIds = spaceIds,
+  coldWindow?: ReturnType<typeof coldPageWindow>) {
   const related = mode === 'review';
-  const console = mode === 'console';
+  const http = mode === 'httpUser' || mode === 'httpAgent';
   const visible = `p.space_id = any($1::uuid[]) and p.status = 'active'
     and p.id <> all($6::uuid[]) and ($8::text is null or p.kind = $8)
     ${input.project_only ? `and ${projectMatch}` : ''}
     ${input.has_negative_feedback ? `and ${hasNegativeFeedback}` : ''}
-    ${input.needs_review ? `and ${needsReview}` : ''}`;
+    ${input.needs_review ? `and ${needsReview}` : ''}
+    ${coldWindow ? `and ${coldPagePredicate('p', '$14', '$15')}` : ''}
+    ${input.untagged ? `and ${untaggedPagePredicate('p')}` : ''}`;
   const orderFields = input.sort === 'updated' ? ['updated_at desc', 'id']
     : ['in_project desc', 'score desc', 'updated_at desc', 'id'];
   const inProject = input.project_only ? 'true' : projectMatch;
@@ -169,8 +175,9 @@ async function searchMatches(db: Database, spaceIds: string[],
         case when ${draftVisible} then d.source_type end as source_type,
         case when ${draftVisible} then jsonb_path_query_array(d.evidence,
           '$[*].observed_at ? (@.type() == "string")') end as observed_at` : ''}
-      ${console ? `,
-        ${input.has_negative_feedback ? 'true' : hasNegativeFeedback} as has_negative_feedback,
+      ${mode === 'httpUser' ? ', review.latest_correction, review.needs_review' : ''}
+      ${http ? `,
+        ${mode === 'httpUser' ? 'review.feedback_total > 0' : hasNegativeFeedback} as has_negative_feedback,
         case when p.rev = 1 then 'created' else 'updated' end as change,
         (select count(*)::int from page absorbed
           where absorbed.status = 'archived' and absorbed.superseded_by = p.id
@@ -181,11 +188,12 @@ async function searchMatches(db: Database, spaceIds: string[],
     ) batch on true
     left join page p on p.id = batch.id
     left join page_chunk c on p.embedding_rev = p.rev and c.page_id = p.id and c.ordinal = batch.ordinal
+    ${mode === 'httpUser' ? `left join lateral (${pageReviewState}) review on true` : ''}
     ${related ? visibleDrafts('$1') : ''}
     order by ${orderFields.map(field => 'batch.' + field).join(', ')}`,
   [spaceIds, terms, vector && JSON.stringify(vector), input.rows, (input.page - 1) * input.rows,
     excludeIds, projectId, input.kind ?? null, embedding.modelLabel, embedding.minSimilarity, browse, titleQuery,
-    ...(console ? [readableSpaceIds] : [])]);
+    ...(http ? [readableSpaceIds] : []), ...(coldWindow ?? [])]);
 
   const hits = result.filter(row => row.id !== null).map(({ total, ...hit }) => hit);
   return { hits, total: result[0].total };
@@ -209,6 +217,7 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
   const { db, actor } = ctx;
   const http = ctx.channel === 'console' || ctx.channel === 'api';
   const input: z.infer<typeof memoryQueryInput> = http ? parse(memoryQueryInput, raw) : { ...parse(queryInput, raw), page: 1 };
+  const coldWindow = input.cold ? coldPageWindow(new Date()) : undefined;
   const rights = await access(db, actor);
   const selected = rights.spaces.filter(space => input.spaces === undefined || input.spaces.includes(space.space));
   const projectId = input.project ? (await projectByName(db, rights.tenant_id, input.project)).id : null;
@@ -228,17 +237,17 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
       degraded = true;
     }
   }
-  const mode = http ? 'console' : 'memory';
+  const mode = !http ? 'memory' : actor.principal_type === 'user' ? 'httpUser' : 'httpAgent';
   const pinned = browse || input.kind ? [] : (await searchMatches(db, spaceIds,
     { ...input, kind: 'rule', rows: 3, page: 1 }, projectId, mode,
-    terms, key, embedding, vector, browse, [], rights.read_space_ids)).hits;
+    terms, key, embedding, vector, browse, [], rights.read_space_ids, coldWindow)).hits;
   const { hits, total } = await searchMatches(db, spaceIds, input, projectId, mode,
-    terms, key, embedding, vector, browse, pinned.map(hit => hit.id), rights.read_space_ids);
+    terms, key, embedding, vector, browse, pinned.map(hit => hit.id), rights.read_space_ids, coldWindow);
   const spaceNames = new Map(selected.map(space => [space.id, space.space]));
   const mapHit = (hit: Hit) => queryHit(hit, spaceNames.get(hit.space_id)!, terms);
   const metadata = { request_id: ctx.request_id, ...(degraded && { degraded }), ...(browse && { browse: true as const }) };
   const result = { ...metadata, pinned: pinned.map(mapHit), hits: hits.map(mapHit), ...(http && { total }) };
-  if (!input.project_only && !input.has_negative_feedback && !input.needs_review) {
+  if (!input.project_only && !input.has_negative_feedback && !input.needs_review && !input.cold && !input.untagged) {
     const durationMs = Number((performance.now() - started).toFixed(2));
     const returned = [...pinned, ...hits].map(({ id, rev, matched_by, similarity }, index) => ({
       id, rev, recalled: !browse, rank: index + 1, matched_by, similarity, pinned: index < pinned.length
@@ -268,6 +277,7 @@ export async function read(ctx: Context, raw: unknown) {
   const input = parse(readInput, raw);
   const rights = await access(db, actor);
   const http = ctx.channel === 'console' || ctx.channel === 'api';
+  const userReview = http && actor.principal_type === 'user';
   const page = await db.one<Omit<Page, 'space_id' | 'created_at'> & {
     origin: Origin; space: string;
     superseded_by: { id: string; title?: string; status: Page['status'] } | null;
@@ -278,7 +288,10 @@ export async function read(ctx: Context, raw: unknown) {
       case when successor.id is not null then jsonb_build_object('id', successor.id, 'status', successor.status)
         || case when successor.status = 'deleted' then '{}'::jsonb
             else jsonb_build_object('title', successor.title) end end as superseded_by
-      ${http ? `, p.tags_locked,
+      ${userReview ? `, review.latest_correction, jsonb_build_object(
+        'needs_review', review.needs_review, 'snapshot', review.snapshot,
+        'confirmed_by', review.confirmed_by, 'confirmed_at', review.confirmed_at) as review` : ''}
+      ${http ? `, stats.feedback, stats.noted_quality_feedback, p.tags_locked,
         (select coalesce(sum(m.value), 0) from metric_page m
           where m.name = 'page_recalls' and m.labels = jsonb_build_object('tenant_id', $3::uuid, 'page_id', p.id)
             and m.time >= date_trunc('day', now(), 'UTC') - 29 * interval '24 hours'
@@ -287,6 +300,16 @@ export async function read(ctx: Context, raw: unknown) {
           where btrim(coalesce(e->>'snippet', '')) <> '' limit 1) end as evidence_snippet` : ''}
     from page p join space s on s.id = p.space_id
     ${visibleDrafts('$1')} ${submitterJoins}
+    ${userReview ? `cross join lateral (${pageReviewState}) review` : ''}
+    ${http ? `cross join lateral (
+      select coalesce(jsonb_object_agg(type, count), '{}'::jsonb) as feedback,
+        coalesce(sum(noted), 0)::int as noted_quality_feedback
+      from (
+        select type, count(*)::int as count,
+          count(*) filter (where type in ${qualityTypes} and btrim(note, ${queryWhitespace}) <> '') as noted
+        from feedback where page_id = p.id and rev = p.rev group by type
+      ) counts
+    ) stats` : ''}
     left join page successor on successor.id = p.superseded_by and successor.space_id = any($1::uuid[])
     where p.space_id = any($1::uuid[]) and p.id = $2 and p.status <> 'deleted'`,
   [rights.read_space_ids, input.id, ...(http ? [actor.tenant_id] : [])]);
@@ -299,20 +322,12 @@ export async function read(ctx: Context, raw: unknown) {
   void logRead(ctx, 'read', null, [{ id: page.id, rev: page.rev }]);
   const { superseded_by, ...current } = page;
   const internal = ctx.channel === 'assistant' || ctx.channel === 'review' || ctx.channel === 'curate';
-  const result = { ...current, ...(superseded_by && { superseded_by }), request_id: ctx.request_id,
+  return { ...current, ...(superseded_by && { superseded_by }), request_id: ctx.request_id,
     ...readBody(current.body, input.offset, internal ? ctx.readLimit?.() : readLimit) };
-  if (!http) return result;
-  const stats = await db.query<{ type: string; count: number; noted: number }>(`
-    select type, count(*)::int as count,
-      (count(*) filter (where type in ${qualityTypes} and btrim(note, ${queryWhitespace}) <> ''))::int as noted
-    from feedback where page_id = $1 and rev = $2 group by type`,
-  [page.id, page.rev]);
-  return { ...result, feedback: Object.fromEntries(stats.map(({ type, count }) => [type, count])),
-    noted_quality_feedback: stats.reduce((sum, { noted }) => sum + noted, 0) };
 }
 
 export async function relatedPages({ db, actor }: Context, raw: unknown) {
-  const { id } = parse(idInput, raw);
+  const { id, include_reason } = parse(relatedInput, raw);
   const rights = await access(db, actor);
   const result = await db.one<{ items: unknown[] }>(`
     with origin as (
@@ -333,9 +348,13 @@ export async function relatedPages({ db, actor }: Context, raw: unknown) {
       from matches where referenced or shared_tags > 0 or same_project
       order by priority, tag_rank desc, updated_at desc, id limit 5
     )
-    select coalesce((select jsonb_agg(jsonb_build_object('id', id, 'title', title)
+    select coalesce((select jsonb_agg(jsonb_build_object('id', id, 'title', title) ||
+      case when $3 then jsonb_build_object('reason', case priority
+        when 1 then 'reference' when 2 then 'tag' else 'project' end) ||
+        case when priority = 2 then jsonb_build_object('shared_tag_count', tag_rank) else '{}'::jsonb end
+      else '{}'::jsonb end
       order by priority, tag_rank desc, updated_at desc, id) from ranked), '[]') as items
-    from origin`, [id, rights.read_space_ids]);
+    from origin`, [id, rights.read_space_ids, include_reason ?? false]);
   return result ?? notFound();
 }
 

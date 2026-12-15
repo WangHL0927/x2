@@ -90,7 +90,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 | `POST /auth/password` | `{current_password, new_password}` | 校验当前密码后更新密码，删除其他会话，返回 null |
 | `POST /auth/key-list` | `{}` | 列出当前用户自己的 key：`{items: [{id, name, revoked_at}]}` |
 | `POST /auth/key-revoke` | `{id}` | 吊销当前用户自己的 key，返回 null |
-| `POST /conversation/list` | `{cursor?, rows?}` | 用户。列出未归档会话，返回 `{items: [{id, title, updated_at}], next_cursor}` |
+| `POST /conversation/list` | `{cursor?, rows?, q?}` | 用户。列出未归档会话。可选 `q` 为 1–100 字符，去首尾空白后按标题做不区分大小写的字面子串匹配。空白表示全部，翻页保持同一搜索词，返回 `{items: [{id, title, updated_at}], next_cursor}` |
 | `POST /conversation/get` | `{id}` | 用户。返回会话详情、全量消息和运行。按 ID 可读取归档会话 |
 | `POST /conversation/agent-list` | `{agent_id, page?, rows?}` | 用户。按处理对象所在空间的读权限过滤，列出该内置 Agent 处理的草稿或任务会话 |
 | `POST /conversation/by-draft` | `{draft_id}` | 可读该草稿的用户。返回 `{id}`，尚无会话时返回 `null` |
@@ -100,7 +100,8 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 | `POST /conversation/archive` | `{id}` | 用户。设置归档时间，返回 null |
 | `POST /memory/query` | [查询参数](#记忆查询与读取) | 按空间检索 |
 | `POST /page/get` | `{id, offset?, rev?}` | 按 ID 读取当前页，支持按字符续读 |
-| `POST /page/related` | `{id}` | 返回最多 5 条调用者可见的相关记忆 |
+| `POST /page/review/confirm` | `{id, snapshot}` | 用户。确认当前页无需改动，返回[复核状态](#页面复核) |
+| `POST /page/related` | `{id, include_reason?}` | 返回最多 5 条调用者可见的相关记忆 |
 | `POST /page/tags/set` | `{id, tags, locked?, expected: {tags, tags_locked}}` | 用户主体。要求页面有效且所在空间可写。返回 `{tags, tags_locked}` |
 | `POST /space/list` | `{page?, rows?}` | 每项为 `{id, space, access, page_count}`。页数含归档页，排除已删除页 |
 | `POST /draft/submit` | [草稿提交字段](#草稿提交与审核) | 提交草稿，返回 `{draft_id}` |
@@ -112,12 +113,12 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 | `POST /draft/reject` | `{id, reason}` | 用户。驳回可写空间内的草稿 |
 | `POST /feedback/submit` | [反馈提交字段](#批量反馈) | 提交可读页的版本反馈 |
 | `POST /task/list` | `{id?, state?, kind?, page?, rows?}` | 用户。[任务列表](#任务队列) |
-| `POST /task/create` | `{kind, page_ids, instruction?}` | 用户。创建任务 |
+| `POST /task/create` | `{kind, page_ids, instruction?, return_id?}` | 用户。创建[任务](#任务队列)，默认返回 null，指定 `return_id: true` 时返回 `{id}` |
 | `POST /task/retry` | `{id}` | 用户。重试失败或已放弃的任务 |
 | `POST /task/dismiss` | `{id}` | 用户。放弃排队中、失败或租约到期的任务 |
 | `POST /task/summary` | `{}` | 用户。[整理概况](#任务队列) |
 | `POST /status/get` | `{from?, to?, sections?}` | 用户。[运行状态](#运行状态) |
-| `POST /log/list` | `{stream, type?, from, to, limit?, cursor?}` | 用户。按权限筛选[日志](#运行状态)，返回 `{items, next_cursor}` |
+| `POST /log/list` | `{stream, type?, worker?, from, to, limit?, cursor?}` | 用户。按权限筛选[日志](#运行状态)，返回 `{items, next_cursor}` |
 | `POST /project/list` | `{}` | 用户。返回本租户的 `{items}`，每项为 `{id, name}` |
 | `POST /project/create` | `{name}` | 用户。创建项目 |
 | `POST /project/rename` | `{id, name}` | 用户。改名 |
@@ -147,7 +148,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 | 接口 | JSON 请求 | 结果 |
 |---|---|---|
 | `POST /board/list` | `{space?, status?, rows?, page?}` | `{items, total}`，仅含可读空间。默认 `active` 按最后更新倒序，`ended` 按结束时间倒序 |
-| `POST /board/set` | `{space?, key, text, ttl_hours?, expires_at?, type?, data?, name?, description?}` | 创建或覆盖同空间同键的当前公告，返回写入后的卡片 |
+| `POST /board/set` | `{space?, key, text, ttl_hours?, expires_at?, type?, data?, name?, description?, create_only?}` | 默认创建或覆盖同空间同键的当前公告，返回写入后的卡片。传 `create_only: true` 时仅新建，已有同键生效公告返回 409 `board_card_exists`。已结束的键可复用 |
 | `POST /board/delete` | `{space?, key}` | 删除当前公告，返回删除前的卡片。缺失或已过期时返回 `not_found` |
 | `POST /board/delta` | `{host, session_id, ack?, full?}` | `{version, full, cards, removed}`，仅接受 Bearer key |
 
@@ -197,22 +198,31 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 
 ### 记忆查询与读取
 
-- `/memory/query` 接受 `q`、`spaces`、`project`、`project_only`、`kind`、`page`、`rows`、`sort`、`has_negative_feedback` 和 `needs_review`，均为可选。
+- `/memory/query` 接受 `q`、`spaces`、`project`、`project_only`、`kind`、`page`、`rows`、`sort`、`has_negative_feedback`、`needs_review`、`cold` 和 `untagged`，均为可选。
 - 正式页的 `kind` 取 `rule`（置顶）、`knowledge`（知识）、`fragment`（碎片）。置顶是同一主题里最重要的页，记录 agent 遇到该主题时必须遵守的既定决定、偏好或约定。REST 和 MCP 的正式页查询与读取均返回已存储的 `kind`。REST `/memory/query` 和 MCP `query` 的 `kind` 筛选均接受这三个值。
 - `/memory/query` 返回 `{request_id, pinned, hits, total, browse?, degraded?}`。浏览时返回 `browse: true`，有搜索词时省略 `browse`。有搜索词且未指定 `kind` 时，按与普通结果相同的匹配方式、相关度门槛和排序，在 `pinned` 单独返回最多 3 条命中的置顶页。浏览、指定 `kind` 或没有置顶命中时，`pinned` 为空数组。其余命中（含超出 3 条的置顶页）留在 `hits`。两个数组的元素形状相同，含 `id, rev, title, kind, space, projects, tags, snippet, snippet_heading?, updated_at, has_negative_feedback, change, absorbed_count`。
 - 非空 `q` 走标题、标签关键词和分片向量两路。两路在筛选后各取前 50 页，按 RRF 合并。向量查询可用且页已按当前模型索引时，只靠关键词命中的页须匹配至少两个不同的查询词。单词查询匹配该词即可。返回的 `hits` 可能少于 `rows`。REST 的 `total` 是通过匹配门槛并排除 `pinned` 中的页后，两路候选去重的数量，最多 100。空 `q` 浏览所有可见有效页，`total` 为完整计数。多字查询时，单码点查询词只参与标签的精确匹配。整个查询只有一个码点时，也匹配标题。
 - 向量命中可返回当前版本分片的 `snippet` 和 `snippet_heading`。旧向量参与排序时，摘要取当前正文开头。
 - embedding 未配置、超时或失败时，返回 `degraded: true` 并使用关键词结果。翻页途中降级可能造成跳过或重复。正常检索和浏览省略该字段。
 - 非空查询的 `q` 会发给 embedding 服务。草稿在审核找相关页时，标题加正文开头（合计约 800 个字符）也会发给 embedding 服务。
-- `sort: "updated"` 按页的 `updated_at` 倒序，以 ID 打破同时间的并列。`project` 接受项目名，`project_only: true` 要求提供 `project`。console 记忆页的 URL 使用项目 ID，查询时传该 ID 对应的当前项目名。`has_negative_feedback: true` 仅匹配当前版本已有负面质量反馈的页。`needs_review: true` 仅匹配当前版本有质量反馈，或最近一次修正任务失败或返回 `no_change` 的有效页。所有筛选在分页前执行。
+- `sort: "updated"` 按页的 `updated_at` 倒序，以 ID 打破同时间的并列。`project` 接受项目名，`project_only: true` 要求提供 `project`。console 记忆页的 URL 使用项目 ID，查询时传该 ID 对应的当前项目名。`has_negative_feedback: true` 仅匹配当前版本已有负面质量反馈的页。`needs_review: true` 仅匹配仍有[待复核事项](#页面复核)的有效页。`cold: true` 仅匹配与 `health.counts.cold_pages` 相同的冷门页，`untagged: true` 仅匹配标签数组为空的页。两者均为布尔值，省略或传 `false` 不限制结果。所有筛选取交集，在分页前执行。
+- HTTP 用户在 `/memory/query` 的 `hits` 和 `pinned` 条目及 `/page/get` 详情中可见 `latest_correction`。按同空间、同页的 `correct` 任务以 `created_at desc, id desc` 排序，只看第一条。失败或无需修改时返回 `{id, outcome}`，其中 `outcome` 为 `failed` 或 `no_change`，其余情况返回 `null`。当前版本的质量反馈单独计算，两种复核原因可并存。Agent 和 MCP 不返回该字段。
 - `change` 在 `rev = 1` 时为 `created`，其余为 `updated`。`absorbed_count` 统计调用者可见空间里被并入该页的归档页。
 - `/page/get` 按 ID 读取可见的当前页。已删除页返回 404。结果含 `request_id, id, kind, title, space, projects, status, rev, body, next_offset, updated_at, tags` 及 console 所需的 `tags_locked, evidence_snippet, feedback, noted_quality_feedback, recalls_30d`。正文偏移按 Unicode 字符计，每次最多 100,000 个字符，`next_offset` 为空表示读完。
 - REST 和 MCP 续读仅在 `offset > 0` 且传入的 `rev` 与当前版不同时报 `page_changed`。HTTP 为 409（`details.reason` 和 `details.context.rev`）。MCP 为 `isError: true`（文本 JSON 的 `reason` 和 `context.rev`）。冲突后从头读。省略 `rev` 会按当前版截取，可能拼接到不同版本的正文。
 - 被并入页按 ID 读取时返回自己的归档内容与版本。若调用者能看到并入目标，REST 和 MCP 均附 `superseded_by: {id, title, status}`。目标已删除时附 `{id, status: "deleted"}`，不带标题。
 - `origin` 为 `{kind: "draft", draft_id, submitter}`、`{kind: "hidden"}` 或 `{kind: "system"}`。关联草稿及其原草稿均可见时才显示草稿身份和来源。`submitter` 为 `{type, id, name}`。正式页没有关联草稿时标为系统写入。REST 另给 `evidence_snippet`：来源草稿证据里第一条非空摘录，没有时为 null。
 - `feedback` 按当前版本和类型计数，`noted_quality_feedback` 是当前版本带说明的质量反馈条数。console 的 `recalls_30d` 按租户和页面汇总最近 30 个 UTC 自然日（含今天）的 `page_recalls`，无记录时为 0。
-- `/page/related` 返回 `{items: [{id, title}]}`。候选为调用者可见的有效页，排除当前页。先选标题在正文中出现的页（`reference`，标题至少 4 个字符，忽略大小写），再按共享标签数选页（`tag`），最后选共享项目的页（`project`）。同优先级按更新时间倒序、ID 升序排列。
-- query 与 read 异步写入访问日志。query 日志原样保存 `q`，并记录实际返回的 ID、版本和命中数。单独按 `kind` 筛选仍可归属。`project_only`、`has_negative_feedback` 或 `needs_review` 为真时跳过记录。
+- `/page/related` 默认返回 `{items: [{id, title}]}`。传入 `include_reason: true` 时每项附最高优先级的 `reason`，其中 `tag` 另附共同标签数量 `shared_tag_count`。候选为调用者可见的有效页，排除当前页。先选标题在正文中出现的页（`reference`，标题至少 4 个字符，忽略大小写），再按共享标签数选页（`tag`），最后选共享项目的页（`project`）。同优先级按更新时间倒序、ID 升序排列。
+- query 与 read 异步写入访问日志。query 日志原样保存 `q`，并记录实际返回的 ID、版本和命中数。单独按 `kind` 筛选仍可归属。`project_only`、`has_negative_feedback`、`needs_review`、`cold` 或 `untagged` 为真时跳过记录。
+
+### 页面复核
+
+- HTTP 用户的 `/memory/query` 为 `hits` 和 `pinned` 条目返回 `needs_review`，`/page/get` 为详情返回 `review: {needs_review, snapshot, confirmed_by, confirmed_at}`。确认人用户名和时间取该页最后一次确认，未确认时两者均为 `null`。有新问题时仍保留上次确认信息。Agent 和 MCP 不返回这些新增字段。
+- `snapshot` 含 `rev`、`feedback_total`、`correction_id`、`correction_generation`。前两项是当前版本和该版本去重后的质量反馈总数，后两项是 `latest_correction` 指向的任务 ID 与执行代次，没有对应结果时均为 `null`。
+- 有效页满足下列任一条件即待复核。其一，当前版本的质量反馈尚未确认或数量增加。其二，最近的单页整理失败或无需改动，且该任务的这次执行尚未确认。两项独立计算。重复反馈和旧版反馈不增加当前版本的待办，更新正文也不会重新打开已确认的旧任务。
+- `POST /page/review/confirm` 原样传回读取时的 `snapshot`。成功后为整个空间确认该页本次复核，返回更新后的 `review`，原反馈、内容版本、任务状态和负面筛选结果保持不变。重复提交相同且仍有效的已确认快照，返回原记录，不覆盖确认人和时间。
+- 仅可写用户可提交。无权读取或页面失效返回 404，只读空间或 Agent 返回 403。快照已变化或没有可确认的事项时返回 409 `review_stale`，重新读取详情并核对后再决定是否确认。
 
 ### 页面标签
 
@@ -238,6 +248,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 - 只改标签的更新返回 400 `tags_server_managed`。
 - 草稿还可指定 `space`、`projects`、`explicit`、`source_type`、`evidence` 和 `idempotency_key`。`projects` 接受项目小写名称。新建省略 `projects` 或新建与更新传空数组时，服务端在发布时关联租户的默认项目。更新省略 `projects` 时保留原归属。更新和删除省略 `space` 时，使用可见目标页所在空间。`evidence` 每项为 `{locator, snippet?, observed_at?}`。
 - 提交时同步校验入参、空间写权限和目标页归属。提交指向已归档页的 update 返回 409 `target_not_active`。普通提交成功后进入 `pending`，由后台校验 `base_rev` 等条件并裁决，裁决后才可能发布。证据、`explicit` 和 `source_type` 供审核参考。后者取 `user_quote`、`tool_verified` 或 `agent_inference`（默认）。
+- `POST /draft/submit` 可带 `expected_user_id`（用户 UUID）。控制台编辑记忆时传打开编辑器时的用户 ID。如果当前身份与预期不符，服务端在写入前返回 409 `session_changed`。省略时沿用当前身份。
 - console 会话中的用户可带 `decide: "approve"` 和 `reason`，在同一事务内提交并人工批准发布。发布冲突返回 409 `publication_failed` 并回滚。使用 API key 调用时传入 `decide` 返回 `invalid_input`（HTTP 400，字段原因为 `unsupported`）。
 - MCP 另有只读工具 `intake_standard`，返回 `{text}`，包含提交流程及服务端审核员当前使用的入库标准。每个会话在首次 `submit` 前调用一次。
 - REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且仍可写原空间时，规范化内容相同则返回原草稿 ID，内容不同则报 `idempotency_key_reused`（HTTP 409）。有原空间读权限的用户主体可通过 `/draft/get` 查状态与裁决。
@@ -257,6 +268,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 
 ### 任务队列
 
+- `/task/create` 传入 `return_id: true` 时，成功响应的 `result.id` 可用于 `/task/list` 精确查询。刷新标签复用未结束任务时返回该任务的 ID。省略或传 `false` 时仍返回 `result: null`。
 - `kind` 取 `consolidate`、`correct` 或 `refresh_tags`。整理需要 2–30 个不重复的有效页，须在同一空间，知识与碎片可以同组，人工发起整理时不能包含置顶页；每日扫描会把置顶页单独分组。修正和刷新各需要 1 页。人工修正可提供 1–2000 字符的 `instruction`；省略时按该页当前版本最近 10 条带说明的质量反馈修正，没有这类反馈时返回 400 `invalid_input`，`fields` 中的 `instruction` 标为 `required`。其他任务传入指令时返回 400 `invalid_input`，`fields` 中的 `instruction` 标为 `unsupported`。
 - 各页所在空间必须可写。页数不满足要求或页跨空间时分别返回 400 `invalid_page_count`、`mixed_space`。其他结果包括 409 `page_pinned`、`page_not_active`、`task_overlap`，403 `space_read_only` 或 404 `not_found`。任务状态不允许重试或放弃时返回 409 `task_state_invalid`。
 - `/task/list` 按可读空间过滤，可用 `id` 定位单条任务。按 `created_at desc, id desc` 排序，返回 `{items, total}`。第一页从 1 起，默认每页 20 条，最多 100 条。`state` 可传一个值或数组，取值为 `queued`、`running`、`done`、`failed`、`dismissed`。
@@ -265,7 +277,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 - 系统入队时，若同一任务分组的最新任务带冷却标记且成员与版本都相同，则跳过。无需修改和非冲突的判断类驳回会写入该标记，已过期的时间戳同样生效。成员与版本未变时，标签、反馈、模型或提示词的变化均不解除标记。人工发起和反馈触发的修正绕过此检查。
 - `/task/summary` 返回扫描日期 `last_scan_day` 和错误 `last_error`。以下计数限于可读空间，`merged_pages` 为最近 30 天通过的合并稿并掉的页数（每份为任务页数减 1），`rejected` 为同期驳回的任务草稿数，`pending` 为尚未结束的任务草稿数。
 - 修正任务写入前复核权限与页版本，见[整理与维护任务的决定](decisions/06-upkeep-tasks.md#决定)。
-- 草稿接口对任务生成的稿件附 `task: {id, kind}`。未终结整理草稿的详情另附 `consolidate_pages: [{id, base_rev, title?, body?}]`，当某一原页无法按原版本对比时，省略该页的标题及正文。`consolidate`、`absorbed`、`task_id` 仅供服务端生成草稿。外部提交的 `op` 为 `consolidate` 时返回 400，额外传入的 `absorbed` 和 `task_id` 按未知键忽略。提交指向已归档页的新 update 返回 409 `target_not_active`。
+- 草稿接口对任务生成的稿件附 `task: {id, kind}`。未终结的整理草稿，以及当前用户有权改判的 AI 驳回整理草稿，详情另附 `consolidate_pages: [{id, base_rev, title?, body?}]`，当某一原页无法按原版本对比时，省略该页的标题及正文。`consolidate`、`absorbed`、`task_id` 仅供服务端生成草稿。外部提交的 `op` 为 `consolidate` 时返回 400，额外传入的 `absorbed` 和 `task_id` 按未知键忽略。提交指向已归档页的新 update 返回 409 `target_not_active`。
 
 ### 运行状态
 
@@ -293,7 +305,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 
 `/log/list` 的 `access` 流按 `tool` 返回查询或读取类型，请求的 `type` 参数按 `tool` 筛选。审核审计以审核员 Agent 为主体，模型名记录在 `fields.model`。
 
-`/log/list` 的 `job` 流可通过 `type` 选择 `job_finished` 或 `model_call`。三种流的每条 item 都是该行全部列（含 `fields`），去掉 `id`、`tenant_id` 和值为 `null` 的键。新增的 `model_call` 在 `fields.provider_id` 记录供应商 ID，在 `fields.provider` 记录调用时的供应商名称。敏感字段 `access.fields.returned`、`audit.fields.before` 和 `audit.fields.after` 从响应中省略。权限与保留期见[基础设施与观测](decisions/09-infra-and-observability.md)。
+`/log/list` 的 `job` 流可通过 `type` 选择 `job_finished` 或 `model_call`。仅 `stream: job` 且 `type: job_finished` 时可传 `worker`，按后台任务名称精确筛选后分页。三种流的每条 item 都是该行全部列（含 `fields`），去掉 `id`、`tenant_id` 和值为 `null` 的键。新增的 `model_call` 在 `fields.provider_id` 记录供应商 ID，在 `fields.provider` 记录调用时的供应商名称。敏感字段 `access.fields.returned`、`audit.fields.before` 和 `audit.fields.after` 从响应中省略。权限与保留期见[基础设施与观测](decisions/09-infra-and-observability.md)。
 
 ## MCP
 
@@ -345,6 +357,7 @@ MCP 使用 Streamable HTTP `POST /mcp` 和 Bearer 鉴权，仅支持 `2026-07-28
 | `revise_target_not_writable` | 20010 | 403 |
 | `conversation_access_revoked` | 20011 | 403 |
 | `wrong_password` | 20012 | 400 |
+| `session_changed` | 20013 | 409 |
 | `not_found` | 30001 | 404 |
 | `unknown_project` | 30002 | 400 |
 | `request_not_found` | 30003 | 400 |
@@ -368,6 +381,8 @@ MCP 使用 Streamable HTTP `POST /mcp` 和 Bearer 鉴权，仅支持 `2026-07-28
 | `task_state_invalid` | 40018 | 409 |
 | `idempotency_key_reused` | 40019 | 409 |
 | `board_card_limit` | 40020 | 409 |
+| `review_stale` | 40021 | 409 |
+| `board_card_exists` | 40022 | 409 |
 | `login_rate_limit` | 50001 | 429 |
 | `ai_rate_limited` | 50002 | 429 |
 | `database_unavailable` | 60001 | 503 |

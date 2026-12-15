@@ -202,22 +202,58 @@ test('status retrieval reports latency only for queries with a recorded duration
   assert.equal(legacy.latency_p95_ms, null);
 });
 
-test('status health counts only old pages without recent recalls', async t => {
+test('health filters match status counts and compose with search and review', async t => {
+  mockModels(t);
   const f = await retrievalFixture(t);
-  const recalled = await f.seed('Old page recalled recently');
-  const cold = await f.seed('Old page without recent recalls');
-  const recent = await f.seed('New page without recalls');
+  const now = Date.now();
+  const daysAgo = (days: number) => new Date(now - days * 86_400_000);
+  const rule = await f.seed('Backup rule', { kind: 'rule' });
+  const zero = await f.seed('Backup with zero recalls');
+  const outside = await f.seed('Backup recalled outside window', { tags: ['manual'] });
+  const atStart = await f.seed('Backup recalled at start');
+  const atEnd = await f.seed('Backup recalled at end', { tags: ['manual'] });
+  const recent = await f.seed('Backup created recently');
+  const atCutoff = await f.seed('Backup created at cutoff', { tags: ['manual'] });
+  await f.seed('Archived backup', { status: 'archived' });
+  await f.seed('Hidden backup', { space: f.hidden });
   await f.db.query(`
-    update page set created_at = now() - case when id = $3 then interval '5 days' else interval '40 days' end
-    where id in ($1, $2, $3)`, [recalled, cold, recent]);
+    update page set created_at = case when id = $1 then $2::timestamptz
+      when id = $3 then $4::timestamptz else $5::timestamptz end`,
+  [recent, daysAgo(5), atCutoff, daysAgo(30), daysAgo(40)]);
   await f.db.query(`
     insert into metric_page (time, name, labels, value)
-    values (now() - interval '5 days', 'page_recalls', jsonb_build_object('page_id', $1::text, 'tenant_id', $3::text), 1),
-      (now() - interval '35 days', 'page_recalls', jsonb_build_object('page_id', $2::text, 'tenant_id', $3::text), 1)`,
-  [recalled, cold, f.user.tenant_id]);
+    select time, 'page_recalls', jsonb_build_object('page_id', id, 'tenant_id', $4::text), value
+    from unnest($1::timestamptz[], $2::text[], $3::int[]) as points(time, id, value)`,
+  [[daysAgo(1), daysAgo(31), daysAgo(30), daysAgo(0)], [zero, outside, atStart, atEnd], [0, 1, 1, 1], f.user.tenant_id]);
+  await f.mcp('feedback', { items: [zero, outside, atStart].map(page_id => ({ page_id, rev: 1, type: 'wrong' })) });
 
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const query = (input: object = {}) => f.result('memory/query', input);
+  const hitIds = (result: { hits: { id: string }[] }) => new Set(result.hits.map(hit => hit.id));
   const { sections } = await f.result('status/get', { sections: ['health'] });
-  assert.equal(sections.health.counts.cold_pages, 1);
+  const cold = await query({ cold: true });
+  const untagged = await query({ untagged: true });
+  assert.deepEqual(hitIds(cold), new Set([rule, zero, outside]));
+  assert.deepEqual(hitIds(untagged), new Set([rule, zero, atStart, recent]));
+  assert.equal(cold.total, sections.health.counts.cold_pages);
+  assert.equal(untagged.total, sections.health.counts.untagged_pages);
+  assert.deepEqual(hitIds(await query({ cold: true, untagged: true, needs_review: true })), new Set([zero]));
+
+  const first = await query({ q: 'backup', cold: true, rows: 1 });
+  const second = await query({ q: 'backup', cold: true, rows: 1, page: 2 });
+  assert.deepEqual(first.pinned.map((hit: { id: string }) => hit.id), [rule]);
+  assert.deepEqual(second.pinned, first.pinned);
+  assert.deepEqual([first.total, second.total], [2, 2]);
+  assert.deepEqual(hitIds({ hits: [...first.hits, ...second.hits] }), new Set([zero, outside]));
+
+  const original = await query({ rows: 50 });
+  const disabled = await query({ cold: false, untagged: false, rows: 50 });
+  assert.deepEqual(hitIds(original), new Set([rule, zero, outside, atStart, atEnd, recent, atCutoff]));
+  assert.deepEqual(disabled.hits, original.hits);
+  assert.equal(disabled.total, original.total);
+  const invalid = await f.post('memory/query', { cold: 'true', untagged: 1 });
+  assert.equal(invalid.statusCode, 400);
+  assert.equal(invalid.json().details.reason, 'invalid_input');
 });
 
 test('three failed rounds make a worker unhealthy', async t => {
@@ -260,4 +296,25 @@ test('log cursors preserve microseconds and identity order across pages', async 
   }
   assert.deepEqual(queries, ['fourth', 'third', 'second', 'first']);
   assert.equal(cursor, null);
+});
+
+test('worker logs filter before pagination and reject unrelated streams', async t => {
+  const f = await retrievalFixture(t);
+  const now = Date.now();
+  for (const [i, name] of ['review', 'index', 'review', 'task'].entries()) {
+    await events.write('job', { tenant_id: f.user.tenant_id, type: 'job_finished', name,
+      time: new Date(now - 10000 + i), fields: { outcome: 'succeeded', duration_ms: i } }, f.db);
+  }
+  const filters = { stream: 'job', type: 'job_finished', worker: 'review', limit: 1,
+    from: new Date(now - 20000).toISOString(), to: new Date(now).toISOString() };
+  const first = await f.result('log/list', filters);
+  assert.equal(first.items[0].name, 'review');
+  assert.equal(first.items[0].fields.duration_ms, 2);
+  assert.ok(first.next_cursor);
+  const second = await f.result('log/list', { ...filters, cursor: first.next_cursor });
+  assert.equal(second.items[0].fields.duration_ms, 0);
+  assert.equal(second.next_cursor, null);
+  for (const other of [{ stream: 'access' }, { type: 'model_call' }]) {
+    assert.equal((await f.post('log/list', { ...filters, ...other })).statusCode, 400);
+  }
 });

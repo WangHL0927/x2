@@ -10,7 +10,7 @@ const sized = (max: number) => z.string().regex(/^[^\u0000\p{Cs}]*$/u)
   .refine(value => [...value].length <= max, { message: `Must contain at most ${max} characters` })
   .meta({ maxLength: max });
 const fields = {
-  space, key,
+  space, key, create_only: z.boolean().optional(),
   name: sized(64).optional(),
   description: sized(500).optional(),
   text: z.string().overwrite(cleanText).min(1).regex(/^[^\p{Cs}]*$/u)

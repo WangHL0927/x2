@@ -4,7 +4,11 @@ import type { Status, StatusSection } from '@/api/types'
 import ConsolePage from '@/components/ConsolePage'
 import DatetimeRangeSelector from '@/components/DatetimeRangeSelector'
 import QueryError from '@/components/QueryError'
-import { type QuickRange, writeRangeSelection } from '@/utils/datetime-range'
+import {
+  type DateTimeRangeSelection,
+  type QuickRange,
+  writeRangeSelection
+} from '@/utils/datetime-range'
 import { useObserveStatus } from './useObserveStatus'
 
 /** One observe dashboard: its own sections under the shared time range, with a button to its logs. */
@@ -20,7 +24,10 @@ function Dashboard<Section extends StatusSection>({
   defaultPreset?: QuickRange
   /** The log page query for this dashboard's rows, without the time range. */
   logs?: string
-  children: (sections: Status<Section>['sections']) => React.ReactNode
+  children: (
+    sections: Status<Section>['sections'],
+    range: DateTimeRangeSelection
+  ) => React.ReactNode
 }) {
   const { formatMessage } = useIntl()
   const { data, error, isPending, refetch, selection, updateRange } = useObserveStatus(
@@ -49,7 +56,7 @@ function Dashboard<Section extends StatusSection>({
         </Card>
       )}
       {error && <QueryError error={error} retry={() => void refetch()} />}
-      {data && children(data.sections)}
+      {data && children(data.sections, selection)}
     </ConsolePage>
   )
 }

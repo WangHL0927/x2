@@ -124,6 +124,7 @@ export function taskReasonLabels(formatMessage: FormatMessage): Record<string, s
     principal_unauthorized: formatMessage({ id: 'task.principalUnauthorized' }),
     stale: formatMessage({ id: 'task.stale' }),
     tags_conflict: formatMessage({ id: 'task.tagsConflict' }),
+    space_read_only: formatMessage({ id: 'memory.readOnly' }),
     task_overlap: formatMessage({ id: 'task.overlap' }),
     task_state_invalid: formatMessage({ id: 'task.stateInvalid' }),
     page_not_active: formatMessage({ id: 'task.pageNotActive' }),

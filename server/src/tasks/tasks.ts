@@ -5,7 +5,7 @@ import type { PoolClient } from 'pg';
 import { access, spaceName, writableSpace } from '../access/index.ts';
 import type { Access, Principal } from '../access/index.ts';
 import { requireUser } from '../access/index.ts';
-import { ApiError, invalidField, notFound } from '../shared/index.ts';
+import { ApiError, emptyResult, invalidField, notFound } from '../shared/index.ts';
 import { idInput, listPagination, parse, uuid } from '../shared/index.ts';
 import type { Kind } from '../shared/index.ts';
 import type { Database } from '../shared/index.ts';
@@ -311,7 +311,7 @@ export async function setDraftTaskCooldown(client: PoolClient, taskId: string, c
 }
 
 const createInput = z.object({
-  kind: taskKind, page_ids: z.array(uuid),
+  kind: taskKind, page_ids: z.array(uuid), return_id: z.boolean().optional(),
   instruction: z.string().trim().min(1).refine(value =>
     value.isWellFormed() && !value.includes('\u0000') && Array.from(value).length <= 2000).optional()
 });
@@ -399,7 +399,8 @@ export async function createTask({ db, actor }: Context, raw: unknown) {
       tenantId: actor.tenant_id, kind: input.kind, pageIds: input.page_ids,
       input: taskInput, requester: rights, principalId: actor.id
     });
-    return taskItem(client, id!, rights);
+    if (!id) notFound();
+    return input.return_id ? { id } : emptyResult;
   });
 }
 

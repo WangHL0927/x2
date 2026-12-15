@@ -17,9 +17,14 @@ export function useAgents() {
   })
 }
 
-export async function listConversations(cursor: string | null, signal: AbortSignal) {
-  return (await post<ConversationList>('/conversation/list', cursor ? { cursor } : {}, signal))
-    .result
+export async function listConversations(cursor: string | null, signal: AbortSignal, q?: string) {
+  return (
+    await post<ConversationList>(
+      '/conversation/list',
+      { cursor: cursor ?? undefined, q: q || undefined },
+      signal
+    )
+  ).result
 }
 
 export async function getConversation(id: string, signal: AbortSignal) {

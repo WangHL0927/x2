@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 // The product name is provisional; installed names, markers and helper scripts follow it.
@@ -11,6 +11,16 @@ const begin = `<!-- ${intakeDirName}:start -->`;
 const end = `<!-- ${intakeDirName}:end -->`;
 
 const helperMarker = `// Managed by the ${product} intake installer.`;
+
+// A new file may sit below a linked directory and several missing parents.
+async function previewTarget(path) {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if (error.code !== 'ENOENT' || dirname(path) === path) throw error;
+    return join(await previewTarget(dirname(path)), basename(path));
+  }
+}
 
 async function read(path) {
   try {
@@ -228,7 +238,11 @@ async function run() {
 
   for (const [target, { path, after }] of changes) {
     console.log(`${values['dry-run'] ? 'Would ' : ''}${after === null ? 'remove' : 'write'} ${path}`);
-    if (values['dry-run']) continue;
+    if (values['dry-run']) {
+      const destination = target === path ? await previewTarget(path) : target;
+      if (destination !== path) console.log(`  -> ${destination}`);
+      continue;
+    }
     if (after === null) await rm(target);
     else await write(target, after);
   }

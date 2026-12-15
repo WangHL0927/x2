@@ -14,10 +14,12 @@ type Edit = { tags: string[]; locked: boolean; expected: TagState }
 export default function PageTags({
   page,
   editable,
+  notice,
   actions
 }: {
   page: Page
   editable: boolean
+  notice?: React.ReactNode
   actions?: React.ReactNode
 }) {
   const { formatMessage } = useIntl()
@@ -62,7 +64,7 @@ export default function PageTags({
     mutation.error instanceof ApiError && mutation.error.details?.reason === 'tags_conflict'
 
   return (
-    <>
+    <Flex vertical gap="small" className="w-full">
       <Flex wrap="wrap" gap="small" align="center">
         <span>{chips(page.tags)}</span>
         {page.tags_locked && (
@@ -89,6 +91,7 @@ export default function PageTags({
           />
         )}
       </Flex>
+      {!edit && notice}
       <Modal
         title={formatMessage({ id: 'page.editTags' })}
         width={dialogWidth.wide}
@@ -153,9 +156,10 @@ export default function PageTags({
               />
             )}
             {actions}
+            {notice}
           </Flex>
         )}
       </Modal>
-    </>
+    </Flex>
   )
 }

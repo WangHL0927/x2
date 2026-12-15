@@ -1,5 +1,5 @@
-import { LogoutOutlined } from '@ant-design/icons'
-import { useIntl } from '@umijs/max'
+import { LogoutOutlined, UserOutlined } from '@ant-design/icons'
+import { Link, useIntl } from '@umijs/max'
 import { App, Dropdown } from 'antd'
 import { useState } from 'react'
 import { post } from '@/api/client'
@@ -33,6 +33,14 @@ const AvatarDropdown: React.FC<Props> = ({ username, children }) => {
       menu={{
         selectedKeys: [],
         items: [
+          {
+            key: 'account',
+            label: (
+              <Link to="/settings/account">{formatMessage({ id: 'menu.settings.account' })}</Link>
+            ),
+            icon: <UserOutlined aria-hidden="true" />
+          },
+          { type: 'divider' },
           {
             key: 'logout',
             label: formatMessage({ id: 'session.logout' }),

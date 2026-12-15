@@ -4,6 +4,7 @@ import { Badge, Card, Col, Flex, Row, Tooltip, Typography } from 'antd'
 import type { StatusSections } from '@/api/types'
 import { taskReasonLabels } from '@/labels'
 import { formatRelativeTime } from '@/utils/datetime'
+import { type DateTimeRangeSelection, writeRangeSelection } from '@/utils/datetime-range'
 import Dashboard from '../Dashboard'
 import Section from '../Section'
 import Trend, { points } from '../TimeTrend'
@@ -12,7 +13,10 @@ import Storage from './Storage'
 const workerNames = ['review', 'index', 'task', 'metrics'] as const
 const workerFailureLimit = 3
 
-const WorkerSection: React.FC<{ workers: StatusSections['workers'] }> = ({ workers }) => {
+const WorkerSection: React.FC<{
+  workers: StatusSections['workers']
+  range: DateTimeRangeSelection
+}> = ({ workers, range }) => {
   const { formatMessage, formatNumber, locale } = useIntl()
   const reasons = taskReasonLabels(formatMessage)
   const labels = new Map<string, string>(
@@ -40,7 +44,15 @@ const WorkerSection: React.FC<{ workers: StatusSections['workers'] }> = ({ worke
                 size="small"
                 title={
                   <Flex align="center" gap="small">
-                    {labels.get(name)}
+                    <Link
+                      aria-label={formatMessage(
+                        { id: 'log.workerLogs' },
+                        { worker: labels.get(name) }
+                      )}
+                      to={`/observe/logs${writeRangeSelection(`stream=job&type=job_finished&worker=${name}`, range)}`}
+                    >
+                      {labels.get(name)}
+                    </Link>
                     <Tooltip title={hint}>
                       <QuestionCircleOutlined aria-label={hint} />
                     </Tooltip>
@@ -128,9 +140,9 @@ const Workers: React.FC = () => {
       sections={['workers', 'storage']}
       logs="stream=job&type=job_finished"
     >
-      {({ workers, storage }) => (
+      {({ workers, storage }, range) => (
         <>
-          <WorkerSection workers={workers} />
+          <WorkerSection workers={workers} range={range} />
           {storage && <Storage storage={storage} />}
         </>
       )}

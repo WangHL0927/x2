@@ -336,5 +336,10 @@ test('related memory ranks visible title references, shared tags and shared proj
     [[origin, first, projectNew, projectOld], project]);
 
   const { items } = await f.result('page/related', { id: origin }, f.readerKey);
+  const explained = await f.result('page/related', { id: origin, include_reason: true }, f.readerKey);
+  assert.deepEqual(explained.items, items.map((item: object, index: number) => ({
+    ...item, reason: ['reference', 'reference', 'tag', 'tag', 'project'][index],
+    ...(index === 2 || index === 3 ? { shared_tag_count: 4 - index } : {})
+  })));
   assert.deepEqual(items, [first, second, both, one, projectNew].map((id, index) => ({ id, title: titles[index] })));
 });

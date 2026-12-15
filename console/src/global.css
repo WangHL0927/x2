@@ -7,7 +7,10 @@
   --app-select-wide: 14rem;
 }
 
-.app-root {
+.app-root,
+.memory-reader-body,
+.memory-compare,
+.memory-editor {
   --app-space: var(--ant-padding-lg);
   --app-space-md: var(--ant-padding);
   --app-space-sm: var(--ant-padding-sm);
@@ -15,6 +18,9 @@
   --app-section-title-size: var(--ant-font-size-lg);
   --app-section-title-line: 24px;
   --app-reading-line: 26px;
+}
+
+.app-root {
   --app-layout-background: linear-gradient(
     var(--ant-color-bg-container),
     var(--ant-color-bg-layout) 28%
@@ -117,6 +123,8 @@ body {
 }
 
 .app-memory-summary {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
   margin-block-end: 0;
 }
 
@@ -346,6 +354,10 @@ body {
 
 /* Narrow screens put the name back above its chart. */
 @media (max-width: 767px) {
+  .app-stats-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .app-stats-row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--app-space-xs);
@@ -358,12 +370,43 @@ body {
 
 .app-consolidate-comparison {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(min(18rem, 85vw), 1fr);
-  gap: 12px;
-  overflow-x: auto;
-  padding-bottom: 8px;
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--app-space);
+}
+.draft-document {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: var(--ant-border-radius-lg);
+}
+.draft-document-header {
+  padding: var(--app-space-xs) var(--app-space-sm);
+  min-height: 3.125rem;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+.draft-document-header .ant-tag {
+  white-space: normal;
+  max-inline-size: 100%;
+}
+.draft-scroll {
+  padding: var(--app-space);
+  max-block-size: clamp(19rem, calc(100dvh - 30rem), 55rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.draft-scroll:focus-visible {
+  outline: 2px solid var(--ant-color-primary);
+  outline-offset: -2px;
+}
+@media (max-width: 991px) {
+  .app-consolidate-comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .draft-scroll {
+    max-block-size: 46dvh;
+    overscroll-behavior: auto;
+  }
 }
 
 @media (min-width: 992px) {

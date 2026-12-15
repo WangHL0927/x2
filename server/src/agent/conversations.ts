@@ -33,7 +33,7 @@ export type StartedRun = { conversation: Conversation; runId: string; userMessag
 const owner = 'tenant_id = $1 and user_id = $2';
 const cursorShape = z.tuple([z.iso.datetime(), z.uuid()]);
 
-export async function listConversations(db: Database, actor: Actor, rows: number, cursor?: string) {
+export async function listConversations(db: Database, actor: Actor, rows: number, cursor?: string, q?: string) {
   const decoded = cursor && cursorShape.safeParse(Buffer.from(cursor, 'base64url').toString().split('|'));
   if (decoded && !decoded.success) throw new ApiError('invalid_input', 'Invalid conversation cursor');
   const [time, id] = decoded ? decoded.data : [null, null];
@@ -41,7 +41,8 @@ export async function listConversations(db: Database, actor: Actor, rows: number
     select id, title, updated_at, to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time
     from conversation where ${owner} and archived_at is null
       and ($3::timestamptz is null or (updated_at, id) < ($3, $4))
-    order by updated_at desc, id desc limit $5`, [actor.tenant_id, actor.id, time, id, rows + 1]);
+      and ($6::text is null or strpos(lower(title), lower($6)) > 0)
+    order by updated_at desc, id desc limit $5`, [actor.tenant_id, actor.id, time, id, rows + 1, q?.trim() || null]);
   const page = matches.slice(0, rows);
   const last = page.at(-1);
   return {

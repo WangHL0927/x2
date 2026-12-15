@@ -86,8 +86,11 @@ async function draftReceipt(client: PoolClient, actor: Actor, key: string, diges
 }
 
 export async function submit({ db, actor, channel }: Context, raw: unknown) {
-  const { idempotency_key: key, evidence = [], ...input } = parseSubmit(raw,
+  const { idempotency_key: key, expected_user_id, evidence = [], ...input } = parseSubmit(raw,
     channel === 'console' && actor.principal_type === 'user' && !actor.key_id);
+  if (expected_user_id && (actor.principal_type !== 'user' || expected_user_id.toLowerCase() !== actor.id)) {
+    throw new ApiError('session_changed', 'The signed-in account changed');
+  }
   const digest = key ? createHash('sha256').update(JSON.stringify({ ...input, evidence })).digest('hex') : null;
   return db.tx(async client => {
     await lockReviewWrites(client);
@@ -251,7 +254,9 @@ export async function readDraft({ db, actor }: Context, raw: unknown) {
       from draft d left join page p on p.id = d.target_page_id and p.space_id = d.space_id
       where d.generated_from_draft_id = $1 and d.space_id = any($2::uuid[])`, [id, rights.read_space_ids])
   ]);
-  if (draft.op !== 'consolidate' || !['pending', 'queued_human'].includes(draft.state)) return { ...display, followup_draft };
+  const canOverrule = display.can_review && draft.state === 'rejected' && draft.decision?.reviewer_type === 'ai';
+  if (draft.op !== 'consolidate') return { ...display, followup_draft };
+  if (!['pending', 'queued_human'].includes(draft.state) && !canOverrule) return { ...display, followup_draft };
   return { ...display, followup_draft, consolidate_pages: await consolidationComparison(db, draft) };
 }
 
