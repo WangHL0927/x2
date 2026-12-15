@@ -34,7 +34,8 @@ const tools = [
   defineTool({
     name: 'query',
     description: 'Search or list memory pages. When a search matches pinned pages, they are returned separately in `pinned` (at most 3): each is the most important page on its topic, holding a settled decision, preference or convention. Read every pinned page before acting on the topic and follow it; raise any conflict with the user instead of silently deviating. `hits` holds the other matches.',
-    schema: queryInput, run: query
+    // Keep the external project hint out of the built-in agents' per-request context budget.
+    schema: queryInput.omit({ project: true }), run: query
   }),
   defineTool({ name: 'read', description: 'Read a page by ID or continue reading by offset', schema: readInput, run: read })
 ];

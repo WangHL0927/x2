@@ -74,7 +74,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 
 - 空间标识为 `global`、`user:<name>`、`agent:<name>` 和预留的 `team:<name>`，名称为小写。每个租户有自己的 `global`。用户和 Agent 对全局空间、自己的空间以及获得写授权的空间可读写。写授权包含读权限。用户还可审核、读写自己管理的 Agent 空间。授权由空间决定。
 - 访问不可见的空间或其中的资源返回 404。对只读空间提交草稿或写管理设置返回 403，`details.reason = space_read_only`。可读空间的页允许提交反馈。检索中的空间筛选与可读空间取交集。Agent 调用管理接口返回 403。
-- 项目名称在租户内唯一。页面可以关联多个项目。每个租户初始化一个名为 `default` 的默认项目，可以改名。项目归属由提交者填写的 `projects` 和下文的发布规则决定。console 检索选择项目时，关联该项目的记录排在前面，仍返回其他命中。
+- 项目名称在租户内唯一。页面可以关联多个项目。每个租户初始化一个名为 `default` 的默认项目，可以改名。项目归属由提交者填写的 `projects` 和下文的发布规则决定。检索可以指定项目来调整排序和置顶范围，详见[记忆查询与读取](#记忆查询与读取)。
 
 草稿、反馈和访问日志记录 `principal_type`（`user` 或 `agent`）、`principal_id`、`key_id` 和 `channel`。会话没有 `key_id`。渠道为 `console`（会话访问 /v1）、`api`（Bearer 访问 /v1）、`mcp`、对话助手（`assistant`，界面显示为“哈基基”）、`review`（审核）或 `curate`（整理）。
 
@@ -200,12 +200,15 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 
 - `/memory/query` 接受 `q`、`spaces`、`project`、`project_only`、`kind`、`page`、`rows`、`sort`、`has_negative_feedback`、`needs_review`、`cold` 和 `untagged`，均为可选。
 - 正式页的 `kind` 取 `rule`（置顶）、`knowledge`（知识）、`fragment`（碎片）。置顶是同一主题里最重要的页，记录 agent 遇到该主题时必须遵守的既定决定、偏好或约定。REST 和 MCP 的正式页查询与读取均返回已存储的 `kind`。REST `/memory/query` 和 MCP `query` 的 `kind` 筛选均接受这三个值。
-- `/memory/query` 返回 `{request_id, pinned, hits, total, browse?, degraded?}`。浏览时返回 `browse: true`，有搜索词时省略 `browse`。有搜索词且未指定 `kind` 时，按与普通结果相同的匹配方式、相关度门槛和排序，在 `pinned` 单独返回最多 3 条命中的置顶页。浏览、指定 `kind` 或没有置顶命中时，`pinned` 为空数组。其余命中（含超出 3 条的置顶页）留在 `hits`。两个数组的元素形状相同，含 `id, rev, title, kind, space, projects, tags, snippet, snippet_heading?, updated_at, has_negative_feedback, change, absorbed_count`。
-- 非空 `q` 走标题、标签关键词和分片向量两路。两路在筛选后各取前 50 页，按 RRF 合并。向量查询可用且页已按当前模型索引时，只靠关键词命中的页须匹配至少两个不同的查询词。单词查询匹配该词即可。返回的 `hits` 可能少于 `rows`。REST 的 `total` 是通过匹配门槛并排除 `pinned` 中的页后，两路候选去重的数量，最多 100。空 `q` 浏览所有可见有效页，`total` 为完整计数。多字查询时，单码点查询词只参与标签的精确匹配。整个查询只有一个码点时，也匹配标题。
-- 向量命中可返回当前版本分片的 `snippet` 和 `snippet_heading`。旧向量参与排序时，摘要取当前正文开头。
-- embedding 未配置、超时或失败时，返回 `degraded: true` 并使用关键词结果。翻页途中降级可能造成跳过或重复。正常检索和浏览省略该字段。
-- 非空查询的 `q` 会发给 embedding 服务。草稿在审核找相关页时，标题加正文开头（合计约 800 个字符）也会发给 embedding 服务。
-- `sort: "updated"` 按页的 `updated_at` 倒序，以 ID 打破同时间的并列。`project` 接受项目名，`project_only: true` 要求提供 `project`。console 记忆页的 URL 使用项目 ID，查询时传该 ID 对应的当前项目名。`has_negative_feedback: true` 仅匹配当前版本已有负面质量反馈的页。`needs_review: true` 仅匹配仍有[待复核事项](#页面复核)的有效页。`cold: true` 仅匹配与 `health.counts.cold_pages` 相同的冷门页，`untagged: true` 仅匹配标签数组为空的页。两者均为布尔值，省略或传 `false` 不限制结果。所有筛选取交集，在分页前执行。
+- `/memory/query` 返回 `{request_id, pinned, hits, total, browse?, degraded?}`。浏览时返回 `browse: true`，有搜索词时省略 `browse`。有搜索词且未指定 `kind` 时，在 `pinned` 单独返回最多 3 条相关置顶页。浏览、指定 `kind` 或没有置顶命中时，`pinned` 为空数组。其余页面仍可进入 `hits`，包括超出 3 条的置顶页和其他项目的规则。两个数组的元素形状相同，含 `id, rev, title, kind, space, projects, tags, snippet, snippet_heading?, updated_at, has_negative_feedback, change, absorbed_count`。
+- 指定 `project` 时，只有关联该项目的规则和通用规则能进入 `pinned`。通用规则指未关联项目或只关联默认项目的规则。省略 `project` 时，各项目的规则都可以置顶。REST 的 `project_only: true` 对两个数组都严格按项目过滤。
+- 检索能在当前正文、标题和标签中查找独立的标识符，忽略英文大小写。支持 7–40 位十六进制提交号、64 位摘要、UUID、`#417` 这样的独立编号、`ERR-1024`、`E1234` 等错误码及部分字母数字混合的设备编号。短提交号也能匹配完整 40 位提交号的前缀。带仓库名的 `repo#417` 不会拆成 `#417` 做精确匹配。正文命中时，摘要显示命中位置附近的原文。
+- 单独查询一个标识符（不加引号或反引号）时只返回精确匹配，最多取 50 个普通候选，不调用向量服务。纯数字有其他含义，保留常规检索。标识符与描述混合时也保留常规检索。按相关度排序时，优先精确命中，再优先当前项目，最后比较检索得分。
+- 常规非空查询走标题、标签关键词和分片向量两路。标识符的精确匹配计入关键词候选，优先入选且不受最低匹配词数限制。两路在筛选后各取前 50 页，按 RRF 合并。向量查询可用且页已按当前模型索引时，除标识符精确命中外，只靠关键词命中的页须匹配至少两个不同的查询词。单词查询匹配该词即可。返回的 `hits` 可能少于 `rows`。REST 的 `total` 是通过匹配门槛并排除 `pinned` 中的页后，两路候选去重的数量，最多 100。空 `q` 浏览所有可见有效页，`total` 为完整计数。多字查询时，单码点查询词只参与标签的精确匹配。整个查询只有一个码点时，也匹配标题。
+- 向量命中可返回当前版本分片的 `snippet` 和 `snippet_heading`。旧向量参与排序且正文没有精确命中时，摘要取当前正文开头。
+- 需要语义检索但 embedding 未配置、超时或失败时，返回 `degraded: true` 并使用关键词结果。翻页途中降级可能造成跳过或重复。正常检索和浏览省略该字段。
+- 需要语义检索时，`q` 会发给 embedding 服务。草稿在审核找相关页时，标题加正文开头（合计约 800 个字符）也会发给 embedding 服务。
+- `sort: "updated"` 按页的 `updated_at` 倒序，以 ID 打破同时间的并列。REST 的 `project` 接受项目名，项目不存在时返回 400 `unknown_project`。`project_only: true` 要求提供 `project`。console 记忆页的 URL 使用项目 ID，查询时传该 ID 对应的当前项目名。`has_negative_feedback: true` 仅匹配当前版本已有负面质量反馈的页。`needs_review: true` 仅匹配仍有[待复核事项](#页面复核)的有效页。`cold: true` 仅匹配与 `health.counts.cold_pages` 相同的冷门页，`untagged: true` 仅匹配标签数组为空的页。两者均为布尔值，省略或传 `false` 不限制结果。所有筛选取交集，在分页前执行。
 - HTTP 用户在 `/memory/query` 的 `hits` 和 `pinned` 条目及 `/page/get` 详情中可见 `latest_correction`。按同空间、同页的 `correct` 任务以 `created_at desc, id desc` 排序，只看第一条。失败或无需修改时返回 `{id, outcome}`，其中 `outcome` 为 `failed` 或 `no_change`，其余情况返回 `null`。当前版本的质量反馈单独计算，两种复核原因可并存。Agent 和 MCP 不返回该字段。
 - `change` 在 `rev = 1` 时为 `created`，其余为 `updated`。`absorbed_count` 统计调用者可见空间里被并入该页的归档页。
 - `/page/get` 按 ID 读取可见的当前页。已删除页返回 404。结果含 `request_id, id, kind, title, space, projects, status, rev, body, next_offset, updated_at, tags` 及 console 所需的 `tags_locked, evidence_snippet, feedback, noted_quality_feedback, recalls_30d`。正文偏移按 Unicode 字符计，每次最多 100,000 个字符，`next_offset` 为空表示读完。
@@ -315,7 +318,7 @@ MCP 使用 Streamable HTTP `POST /mcp` 和 Bearer 鉴权，仅支持 `2026-07-28
 
 | 工具 | 参数与返回 |
 |---|---|
-| `query` | `{q?, spaces?, kind?, rows?}`，`rows` 默认 5，上限 50。返回 `{request_id, pinned, hits, browse?, degraded?}`，`hits` 可能少于 `rows`。`browse` 和 `pinned` 的返回条件与 REST 相同。两个数组的元素形状相同，含 `id, rev, title, kind, space, projects, tags, snippet, snippet_heading?, updated_at` |
+| `query` | `{q?, spaces?, project?, kind?, rows?}`，`project` 是可选的项目名提示。项目名不存在时按未指定项目检索。`rows` 默认 5，上限 50。返回 `{request_id, pinned, hits, browse?, degraded?}`，`hits` 可能少于 `rows`。`browse` 和 `pinned` 的返回条件与 REST 相同。两个数组的元素形状相同，含 `id, rev, title, kind, space, projects, tags, snippet, snippet_heading?, updated_at` |
 | `read` | `{id, offset?, rev?}`。续读时带首次读到的 `rev`。返回当前页正文、`tags`、分页信息、`origin`、可见的 `superseded_by` 和结果 `request_id` |
 | `submit` | 与 REST 草稿提交共用字段、校验、权限和回执 |
 | `intake_standard` | `{}`，返回 `{text}`，包含提交流程及当前入库标准 |

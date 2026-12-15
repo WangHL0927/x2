@@ -4,7 +4,14 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
+从 0.5.0 升级时，按[部署说明](deploy/README.md#升级)或 [Docker 升级说明](deploy/docker/README.md#5-升级)执行迁移 `0007_page_reviews.sql`，先更新服务端，再更新控制台。重新连接 MCP 后即可使用项目提示。如需使用本版的 hook 修复，请按[客户端升级说明](clients/README.md#升级)重新运行安装器。
+
 ### 新增
+
+- 可按提交号、问题编号和错误码等精确查找记忆正文。混合查询时优先显示精确命中，摘要定位到匹配处。
+- MCP `query` 新增可选项目名 `project`。MCP 和 REST 指定项目后，只单列当前项目和通用的置顶规则，其他项目的规则仍可在普通结果中找到。
 
 - 记忆详情支持查看关联原因、预览和沿阅读路径返回。`/page/related` 可选传入 `include_reason: true`，默认响应不变。
 
