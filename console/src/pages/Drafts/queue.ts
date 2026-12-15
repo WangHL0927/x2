@@ -51,7 +51,7 @@ export async function requeueDrafts(ids: string[]) {
 
 export function refreshReviewQueries(client: QueryClient, ids: string[]) {
   for (const id of ids) void client.invalidateQueries({ queryKey: ['draft', id] })
-  for (const key of ['drafts', 'memory', 'spaces', 'page', 'status']) {
+  for (const key of ['drafts', 'memory', 'spaces', 'page', 'page-related', 'tasks', 'status']) {
     void client.invalidateQueries({ queryKey: [key] })
   }
 }

@@ -9,6 +9,7 @@ import {
   Descriptions,
   Empty,
   Flex,
+  Grid,
   Input,
   Popconfirm,
   Skeleton,
@@ -39,6 +40,7 @@ import { semanticLabels } from '@/semantics'
 import { formatDateTime } from '@/utils/datetime'
 import ConsolidateComparison from '../ConsolidateComparison'
 import DraftComparison from '../DraftComparison'
+import QueueLinks from '../QueueLinks'
 import {
   draftTitle,
   isOpen,
@@ -54,17 +56,21 @@ type Props = { id: string }
 
 const DraftDetail: React.FC<Props> = ({ id }) => {
   const { formatMessage } = useIntl()
-  const detail = useQuery({
+  const detail = useQuery<Draft>({
     queryKey: ['draft', id],
+    refetchInterval: ({ state }) => (state.data?.state === 'pending' ? 30_000 : false),
     queryFn: ({ signal }) => post<Draft>('/draft/get', { id }, signal).then(({ result }) => result)
   })
 
-  if (detail.data) {
+  const inaccessible =
+    detail.error instanceof ApiError && [401, 403, 404].includes(detail.error.status)
+  if (detail.data && !inaccessible) {
     return (
       <DraftContent
         draft={detail.data}
         refreshError={detail.error}
         retry={() => void detail.refetch()}
+        reload={async () => (await detail.refetch({ throwOnError: true })).data}
       />
     )
   }
@@ -82,11 +88,12 @@ const DraftDetail: React.FC<Props> = ({ id }) => {
   )
 }
 
-const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: () => void }> = ({
-  draft,
-  refreshError,
-  retry
-}) => {
+const DraftContent: React.FC<{
+  draft: Draft
+  refreshError: Error | null
+  retry: () => void
+  reload: () => Promise<Draft | undefined>
+}> = ({ draft, refreshError, reload, retry }) => {
   const { formatMessage } = useIntl()
   const [params] = useSearchParams()
   const listSearch = new URLSearchParams(params.get('from') ?? '').toString()
@@ -224,18 +231,60 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
     ]
   }
 
-  const canReview = draft.can_review !== false && draft.state === 'queued_human'
-  const canOverrule =
-    draft.can_review !== false &&
+  const { xl } = Grid.useBreakpoint()
+  const [manual, setManual] = useState(false)
+  const errored = draft.state === 'pending' && Boolean(draft.review_error)
+  const canTakeOver = errored && draft.can_review === true
+  const queued = draft.state === 'queued_human'
+  const canReview =
+    !refreshError && ((draft.can_review === true && queued) || (canTakeOver && manual))
+  const overruleCandidate =
     draft.state === 'rejected' &&
     decision?.reviewer_type === 'ai' &&
-    draft.op !== 'delete'
+    draft.op !== 'delete' &&
+    draft.can_review === true
+  const originals = draft.consolidate_pages ?? []
+  const target = originals.find((page) => page.id === draft.target_page_id)
+  const merging = draft.op === 'consolidate'
+  const deleting = draft.op === 'delete'
+  const staleGroup =
+    merging &&
+    (isOpen(draft) || overruleCandidate) &&
+    (!target || originals.length < 2 || originals.some((page) => page.body === undefined))
+  const confirmTitle = merging
+    ? formatMessage(
+        { id: 'draft.mergeConfirm' },
+        {
+          title: target?.title || draft.target_title || title,
+          count: Math.max(0, originals.length - 1)
+        }
+      )
+    : deleting
+      ? formatMessage({ id: 'draft.deleteConfirm' }, { title: draft.target_title || title })
+      : undefined
+  const approveButton = (
+    <Button
+      type="primary"
+      danger={deleting}
+      loading={busy === 'approve'}
+      disabled={Boolean(busy) || staleGroup}
+      onClick={confirmTitle ? undefined : () => void act('approve')}
+    >
+      {merging
+        ? formatMessage({ id: 'draft.approveMerge' })
+        : deleting
+          ? formatMessage({ id: 'draft.approveDeletion' })
+          : formatMessage({ id: 'draft.approve' })}
+    </Button>
+  )
+
+  const canOverrule = !refreshError && overruleCandidate && !staleGroup
   const canViewPage = draft.state === 'approved' && draft.op !== 'delete' && draft.page_id
 
   async function act(action: Busy) {
     if (running.current) return
     const approval = action === 'approve' || action === 'reject'
-    const text = reason.trim()
+    const text = action === 'reject' && staleGroup ? 'conflict' : reason.trim()
     if (action === 'reject' && !text) {
       setReasonError(formatMessage({ id: 'draft.reasonRequired' }))
       reasonInput.current?.focus()
@@ -245,6 +294,28 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
     setBusy(action)
     setError(undefined)
     try {
+      if (merging && action !== 'requeue') {
+        const latest = await reload()
+        if (
+          !latest ||
+          latest.state !== draft.state ||
+          latest.can_review !== true ||
+          latest.target_page_id !== draft.target_page_id ||
+          latest.consolidate_pages?.length !== originals.length ||
+          originals.some((page, i) => {
+            const next = latest.consolidate_pages?.[i]
+            return (
+              !next ||
+              next.id !== page.id ||
+              next.base_rev !== page.base_rev ||
+              next.body !== page.body
+            )
+          })
+        ) {
+          setError(formatMessage({ id: 'draft.checkAgain' }))
+          return
+        }
+      }
       if (action === 'requeue') {
         const result = await requeueDrafts([id])
         if (!result.requeued.includes(id)) {
@@ -284,7 +355,14 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
               page_id: result.page_id
             }
         )
-        if (action === 'approve' && result.state === 'rejected') {
+        if (
+          action === 'reject' &&
+          merging &&
+          result.decision.reason === 'conflict' &&
+          (staleGroup || text !== 'conflict')
+        ) {
+          void message.warning(formatMessage({ id: 'draft.conflictOutcome' }))
+        } else if (action === 'approve' && result.state === 'rejected') {
           setError(
             formatMessage(
               { id: 'draft.reviewFailed' },
@@ -304,6 +382,7 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
           )
         }
       }
+      setManual(false)
       setReason('')
       setReasonError(undefined)
       setTab('review')
@@ -312,7 +391,8 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
       if (cause instanceof ApiError) {
         const field = approval && cause.details?.fields?.find(({ field }) => field === 'reason')
         if (field) setReasonError(field.message || field.reason)
-        if (cause.status === 409) refreshReviewQueries(client, [id])
+        if (cause.status === 409 || cause.status === 403 || cause.status === 404)
+          refreshReviewQueries(client, [id])
       }
       if (action === 'overrule') {
         const conflicts: Record<string, string> = {
@@ -330,7 +410,11 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
         )
         setError(formatMessage({ id: 'draft.overruleFailed' }, { reason: detail }))
       } else {
-        setError(formatRequestError(cause, formatMessage))
+        setError(
+          cause instanceof ApiError && cause.details?.reason === 'draft_already_decided'
+            ? formatMessage({ id: 'draft.pendingConflict' })
+            : formatRequestError(cause, formatMessage)
+        )
       }
     } finally {
       setBusy(undefined)
@@ -496,7 +580,7 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
 
   return (
     <ConsolePage
-      title={title}
+      title={<span className="app-doc-title">{title}</span>}
       className="app-doc"
       breadcrumb={{
         items: [
@@ -505,43 +589,22 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
         ]
       }}
       tags={[
-        <Tag key="state" color={state.color}>
-          {state.label}
+        <Tag key="state" color={errored ? 'error' : state.color}>
+          {errored ? formatMessage({ id: 'draft.reviewError' }) : state.label}
         </Tag>,
         ...(kind ? [<KindTag key="kind" kind={kind} />] : [])
       ]}
       extra={
         <Flex gap="small" wrap="wrap">
-          {canReview && (
-            <>
-              <Button
-                type="primary"
-                loading={busy === 'approve'}
-                disabled={Boolean(busy)}
-                onClick={() => void act('approve')}
-              >
-                {formatMessage({ id: 'draft.approve' })}
-              </Button>
-              <Button
-                danger
-                loading={busy === 'reject'}
-                disabled={Boolean(busy)}
-                onClick={() => void act('reject')}
-              >
-                {formatMessage({ id: 'draft.reject' })}
-              </Button>
-              <Button
-                loading={busy === 'requeue'}
-                disabled={Boolean(busy)}
-                onClick={() => void act('requeue')}
-              >
-                {formatMessage({ id: 'draft.requeue' })}
-              </Button>
-            </>
+          {xl && params.has('from') && !busy && (!reason || !isOpen(draft)) && (
+            <QueueLinks id={id} from={listSearch} />
           )}
           {canOverrule && (
             <Popconfirm
-              title={formatMessage({ id: 'draft.overruleConfirm' })}
+              title={merging ? confirmTitle : formatMessage({ id: 'draft.overruleConfirm' })}
+              styles={{
+                root: { maxWidth: 'min(26rem, calc(100vw - 2rem))', overflowWrap: 'anywhere' }
+              }}
               okText={formatMessage({ id: 'draft.overrule' })}
               destroyOnHidden
               onConfirm={() => void act('overrule')}
@@ -569,33 +632,122 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
     >
       {error && <Alert title={error} type="error" showIcon />}
       {refreshError && <QueryError error={refreshError} retry={retry} />}
-      {canReview && (
+      {followup && (
+        <Alert
+          type="info"
+          showIcon
+          title={formatMessage({ id: 'draft.mergedHint' })}
+          action={
+            <Link to={`/drafts/${followup.id}${params.size ? `?${params}` : ''}`}>
+              {formatMessage({ id: 'draft.continueDraft' })}
+            </Link>
+          }
+        />
+      )}
+      {isOpen(draft) && draft.can_review === false && (
+        <Alert showIcon type="info" title={formatMessage({ id: 'draft.readonly' })} />
+      )}
+      {errored && draft.review_error && (
+        <Alert
+          type="warning"
+          showIcon
+          title={
+            formatMessage({ id: 'draft.reviewError' }) +
+            ' · ' +
+            (decisionReasons[draft.review_error] ?? draft.review_error)
+          }
+          description={canTakeOver ? formatMessage({ id: 'draft.manualHint' }) : undefined}
+          action={
+            canTakeOver &&
+            !refreshError && (
+              <Button disabled={Boolean(busy)} onClick={() => setManual(!manual)}>
+                {manual
+                  ? formatMessage({ id: 'draft.hideManual' })
+                  : formatMessage({ id: 'draft.manual' })}
+              </Button>
+            )
+          }
+        />
+      )}
+      {staleGroup && (
+        <Alert type="warning" showIcon title={formatMessage({ id: 'draft.changedSource' })} />
+      )}
+      {canReview && staleGroup && (
+        <Popconfirm
+          title={formatMessage({ id: 'draft.conflictConfirm' })}
+          onConfirm={() => void act('reject')}
+        >
+          <Button danger loading={busy === 'reject'}>
+            {formatMessage({ id: 'draft.rejectConflict' })}
+          </Button>
+        </Popconfirm>
+      )}
+      {canReview && !staleGroup && (
         <Card variant="borderless" size="small">
-          <Input.TextArea
-            ref={reasonInput}
-            aria-label={formatMessage({ id: 'draft.reason' })}
-            placeholder={formatMessage({ id: 'draft.reasonOptional' })}
-            value={reason}
-            rows={2}
-            maxLength={4096}
-            status={reasonError ? 'error' : undefined}
-            disabled={Boolean(busy)}
-            onChange={(event) => {
-              setReason(event.target.value)
-              setReasonError(undefined)
-            }}
-          />
-          {reasonError && (
-            <Typography.Text type="danger" role="alert">
-              {reasonError}
-            </Typography.Text>
-          )}
+          <Flex gap="middle" align="center" wrap>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <Input.TextArea
+                ref={reasonInput}
+                aria-label={formatMessage({ id: 'draft.reason' })}
+                placeholder={formatMessage({ id: 'draft.reasonOptional' })}
+                value={reason}
+                rows={2}
+                maxLength={4096}
+                status={reasonError ? 'error' : undefined}
+                disabled={Boolean(busy)}
+                onChange={(event) => {
+                  setReason(event.target.value)
+                  setReasonError(undefined)
+                }}
+              />
+              {reasonError && (
+                <Typography.Text type="danger" role="alert">
+                  {reasonError}
+                </Typography.Text>
+              )}
+            </div>
+            <Flex gap="small" align="center" wrap>
+              {queued && (
+                <Button
+                  loading={busy === 'requeue'}
+                  disabled={Boolean(busy)}
+                  onClick={() => void act('requeue')}
+                >
+                  {formatMessage({ id: 'draft.requeue' })}
+                </Button>
+              )}
+              <Button
+                danger
+                loading={busy === 'reject'}
+                disabled={Boolean(busy)}
+                onClick={() => void act('reject')}
+              >
+                {formatMessage({ id: 'draft.reject' })}
+              </Button>
+              {confirmTitle && !staleGroup ? (
+                <Popconfirm
+                  placement="topRight"
+                  styles={{
+                    root: { maxWidth: 'min(26rem, calc(100vw - 2rem))', overflowWrap: 'anywhere' }
+                  }}
+                  title={confirmTitle}
+                  okText={formatMessage({ id: 'draft.confirmPublish' })}
+                  destroyOnHidden
+                  onConfirm={() => void act('approve')}
+                >
+                  {approveButton}
+                </Popconfirm>
+              ) : (
+                approveButton
+              )}
+            </Flex>
+          </Flex>
         </Card>
       )}
       {tab === 'content' && (
         <>
           <Card variant="borderless" classNames={{ body: 'app-stack' }}>
-            {draft.op === 'consolidate' && isOpen(draft) ? (
+            {merging && (isOpen(draft) || overruleCandidate) ? (
               <ConsolidateComparison draft={draft} />
             ) : draft.target_page_id && isOpen(draft) && draft.op !== 'create' ? (
               <DraftComparison draft={draft} id={draft.target_page_id} />
@@ -648,7 +800,8 @@ const DraftContent: React.FC<{ draft: Draft; refreshError: Error | null; retry: 
               runs={replay.data ? replayRuns(replay.data) : []}
               showDecision={Boolean(
                 decision &&
-                  (decision.reviewer_type !== 'ai' ||
+                  (followup ||
+                    decision.reviewer_type !== 'ai' ||
                     draft.op === 'delete' ||
                     decision.duplicate_of ||
                     decision.conflicts_with?.length)

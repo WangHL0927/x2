@@ -14,52 +14,11 @@ import QueryError from '@/components/QueryError'
 import { operationLabels, reviewReasonLabels } from '@/labels'
 import Section from '@/pages/Observe/Section'
 import { useObserveStatus } from '@/pages/Observe/useObserveStatus'
-import { type DraftState, type Kind, semanticLabels } from '@/semantics'
+import { semanticLabels } from '@/semantics'
 import { formatDateTime } from '@/utils/datetime'
-import { draftPageSize, listDrafts } from './queue'
+import { defaultFilter, draftListOptions, type Filters, type StateFilter } from './filters'
+import { draftPageSize } from './queue'
 import DraftStats from './Stats'
-
-type StateFilter =
-  | 'errors'
-  | 'attention'
-  | 'queued_human'
-  | 'pending'
-  | 'admitted'
-  | 'rejected'
-  | 'all'
-type Filters = {
-  state: StateFilter
-  q?: string
-  kind?: Kind[]
-  project?: string[]
-  submitter?: string[]
-}
-const defaultFilter = 'attention'
-const statesByFilter: Record<StateFilter, DraftState[] | undefined> = {
-  attention: undefined,
-  errors: ['pending'],
-  queued_human: ['queued_human'],
-  pending: ['pending'],
-  admitted: ['approved', 'merged'],
-  rejected: ['rejected'],
-  all: ['pending', 'queued_human', 'approved', 'merged', 'rejected']
-}
-
-function filtersFromSearch(
-  params: URLSearchParams,
-  semantics: ReturnType<typeof semanticLabels>
-): Filters {
-  const state = params.get('state')
-  return {
-    state: state && Object.hasOwn(statesByFilter, state) ? (state as StateFilter) : defaultFilter,
-    q: params.get('q')?.trim().slice(0, 512),
-    kind: (Object.keys(semantics.kind) as Kind[]).filter((kind) =>
-      params.getAll('kind').includes(kind)
-    ),
-    project: params.getAll('project'),
-    submitter: params.getAll('submitter')
-  }
-}
 
 const Drafts: React.FC = () => {
   const { formatMessage } = useIntl()
@@ -70,15 +29,10 @@ const Drafts: React.FC = () => {
   const fallbackTitle = formatMessage({ id: 'draft.untitled' })
   const unset = formatMessage({ id: 'common.unset' })
   const datetime = (date: string | null) => (date ? formatDateTime(date) : unset)
-  const filters = filtersFromSearch(params, semantics)
+  const { filters, page, options } = draftListOptions(params, semantics)
   const initialFilters = useRef(filters).current
   const { state: stateFilter, q, kind, project, submitter } = filters
-  const requestedPage = Number(params.get('page'))
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 2147483647
-      ? requestedPage
-      : 1
-  const detailSearch = params.size ? `?${new URLSearchParams({ from: params.toString() })}` : ''
+  const detailSearch = `?${new URLSearchParams({ from: params.toString() })}`
   const form = useRef<ProFormInstance<Filters> | undefined>(undefined)
 
   const status = useObserveStatus(['drafts'])
@@ -93,18 +47,8 @@ const Drafts: React.FC = () => {
     queryFn: ({ signal }) =>
       post<Items<Agent>>('/agent/list', {}, signal).then(({ result }) => result.items)
   })
-  const listFilters = {
-    attention: stateFilter === 'attention' || stateFilter === 'errors' ? true : undefined,
-    state: statesByFilter[stateFilter],
-    kind: kind?.length ? kind : undefined,
-    project: project?.length ? project : undefined,
-    q: q || undefined,
-    submitter: submitter?.length ? submitter : undefined
-  }
-  const listKey = ['drafts', page, listFilters]
   const drafts = useQuery({
-    queryKey: listKey,
-    queryFn: ({ signal }) => listDrafts(page, listFilters, signal),
+    ...options,
     placeholderData: keepPreviousData,
     refetchInterval: 30_000
   })
@@ -137,7 +81,8 @@ const Drafts: React.FC = () => {
   function updateFilters(values: Filters) {
     const next = new URLSearchParams(params)
     for (const key of ['page', 'state', 'q', 'kind', 'project', 'submitter']) next.delete(key)
-    if (values.state && values.state !== defaultFilter) next.set('state', values.state)
+    const state = values.state ?? stateFilter
+    if (state !== defaultFilter) next.set('state', state)
     if (values.q?.trim()) next.set('q', values.q.trim().slice(0, 512))
     for (const key of ['kind', 'project', 'submitter'] as const) {
       for (const value of values[key] ?? []) next.append(key, value)
@@ -175,16 +120,29 @@ const Drafts: React.FC = () => {
     }
   }
 
+  const { md, xl } = Grid.useBreakpoint()
+  const compact = md === false
+  const queues: { value: StateFilter; label: string }[] = [
+    { value: defaultFilter, label: formatMessage({ id: 'draft.needsAttention' }) },
+    { value: 'errors', label: formatMessage({ id: 'draft.reviewError' }) },
+    { value: 'queued_human', label: semantics.draft_state.queued_human.label },
+    { value: 'pending', label: semantics.draft_state.pending.label },
+    { value: 'admitted', label: formatMessage({ id: 'draft.admittedFilter' }) },
+    { value: 'rejected', label: semantics.draft_state.rejected.label },
+    { value: 'all', label: formatMessage({ id: 'draft.all' }) }
+  ]
+  const counts = status.data?.sections.drafts.counts
+  const badges: Partial<Record<StateFilter, number>> =
+    counts && !status.error && !(q || kind?.length || project?.length || submitter?.length)
+      ? {
+          attention: counts.attention,
+          queued_human: counts.queued_human,
+          errors: Math.max(0, counts.attention - counts.queued_human),
+          pending: counts.processing
+        }
+      : {}
   const searchColumns: ProColumns<DraftSummary>[] = [
-    searchSelect('state', formatMessage({ id: 'draft.filter' }), [
-      { value: defaultFilter, label: formatMessage({ id: 'draft.needsAttention' }) },
-      { value: 'errors', label: formatMessage({ id: 'draft.reviewError' }) },
-      { value: 'queued_human', label: semantics.draft_state.queued_human.label },
-      { value: 'pending', label: semantics.draft_state.pending.label },
-      { value: 'admitted', label: formatMessage({ id: 'draft.admittedFilter' }) },
-      { value: 'rejected', label: semantics.draft_state.rejected.label },
-      { value: 'all', label: formatMessage({ id: 'draft.all' }) }
-    ]),
+    ...(!xl ? [searchSelect('state', formatMessage({ id: 'draft.filter' }), queues)] : []),
     {
       title: formatMessage({ id: 'draft.search' }),
       dataIndex: 'q',
@@ -216,7 +174,6 @@ const Drafts: React.FC = () => {
       user.isPending || agents.isPending
     )
   ]
-  const compact = Grid.useBreakpoint().md === false
   const draftState = (draft: DraftSummary) =>
     draft.state === 'pending' && draft.review_error !== null ? (
       <Tag color="error">{formatMessage({ id: 'draft.reviewError' })}</Tag>
@@ -333,6 +290,7 @@ const Drafts: React.FC = () => {
     {
       title: formatMessage({ id: 'draft.timestamps' }),
       key: 'timestamps',
+      width: 216,
       search: false,
       render: (_, draft) => draftTimes(draft)
     }
@@ -348,13 +306,39 @@ const Drafts: React.FC = () => {
   const showLoading = drafts.isPending || drafts.isPlaceholderData
 
   return (
-    <ConsolePage title={formatMessage({ id: 'menu.memory.drafts' })}>
+    <ConsolePage
+      title={formatMessage({ id: 'menu.memory.drafts' })}
+      tabActiveKey={stateFilter}
+      tabList={
+        xl
+          ? queues.map(({ value, label }) => ({
+              key: value,
+              tab: badges[value] === undefined ? label : `${label} ${badges[value]}`
+            }))
+          : undefined
+      }
+      onTabChange={(key) => updateFilters({ ...filters, state: key as StateFilter })}
+    >
       {projects.error && (
         <QueryError error={projects.error} retry={() => void projects.refetch()} />
       )}
       {drafts.error && <QueryError error={drafts.error} retry={() => void drafts.refetch()} />}
       <ProTable<DraftSummary, Filters>
         rowKey="id"
+        headerTitle={
+          xl && !showLoading && !drafts.error
+            ? formatMessage({ id: 'draft.total' }, { count: total })
+            : false
+        }
+        toolBarRender={() =>
+          xl && items.length && !drafts.error
+            ? [
+                <Link key="first" to={`/drafts/${items[0].id}${detailSearch}`}>
+                  {formatMessage({ id: 'draft.start' })}
+                </Link>
+              ]
+            : []
+        }
         columns={[...searchColumns, ...(compact ? [compactColumn] : detailColumns)]}
         dataSource={items}
         size="small"
@@ -387,7 +371,7 @@ const Drafts: React.FC = () => {
             )
           })
         }}
-        onSubmit={updateFilters}
+        onSubmit={(values) => updateFilters({ ...values, state: xl ? stateFilter : values.state })}
         onReset={() => clearFilters()}
         options={{ reload: () => void drafts.refetch(), density: false, setting: false }}
         locale={{

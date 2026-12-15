@@ -277,7 +277,7 @@ JSON-RPC 成功响应的 `result.content[0].text` 是 JSON 字符串。无可见
 - 系统入队时，若同一任务分组的最新任务带冷却标记且成员与版本都相同，则跳过。无需修改和非冲突的判断类驳回会写入该标记，已过期的时间戳同样生效。成员与版本未变时，标签、反馈、模型或提示词的变化均不解除标记。人工发起和反馈触发的修正绕过此检查。
 - `/task/summary` 返回扫描日期 `last_scan_day` 和错误 `last_error`。以下计数限于可读空间，`merged_pages` 为最近 30 天通过的合并稿并掉的页数（每份为任务页数减 1），`rejected` 为同期驳回的任务草稿数，`pending` 为尚未结束的任务草稿数。
 - 修正任务写入前复核权限与页版本，见[整理与维护任务的决定](decisions/06-upkeep-tasks.md#决定)。
-- 草稿接口对任务生成的稿件附 `task: {id, kind}`。未终结整理草稿的详情另附 `consolidate_pages: [{id, base_rev, title?, body?}]`，当某一原页无法按原版本对比时，省略该页的标题及正文。`consolidate`、`absorbed`、`task_id` 仅供服务端生成草稿。外部提交的 `op` 为 `consolidate` 时返回 400，额外传入的 `absorbed` 和 `task_id` 按未知键忽略。提交指向已归档页的新 update 返回 409 `target_not_active`。
+- 草稿接口对任务生成的稿件附 `task: {id, kind}`。未终结的整理草稿，以及当前用户有权改判的 AI 驳回整理草稿，详情另附 `consolidate_pages: [{id, base_rev, title?, body?}]`，当某一原页无法按原版本对比时，省略该页的标题及正文。`consolidate`、`absorbed`、`task_id` 仅供服务端生成草稿。外部提交的 `op` 为 `consolidate` 时返回 400，额外传入的 `absorbed` 和 `task_id` 按未知键忽略。提交指向已归档页的新 update 返回 409 `target_not_active`。
 
 ### 运行状态
 

@@ -452,6 +452,8 @@ test('整理任务', async t => {
     await runReviewBatch(f.db, {});
     const rejected = await f.result('draft/get', { id: overturned.draft });
     assert.deepEqual([rejected.state, rejected.decision.reason], ['rejected', 'conflict']);
+    assert.deepEqual(rejected.consolidate_pages.map(({ id, body }: { id: string; body: string }) => [id, body]),
+      [[overturned.a, 'The longest original'], [overturned.b, 'Short']]);
     const cooled = await f.db.one<{ state: string; cooldown_until: Date | null }>(
       'select state, cooldown_until from task where id = $1', [overturned.taskId]);
     assert.equal(cooled?.state, 'done');
