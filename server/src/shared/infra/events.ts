@@ -14,7 +14,13 @@ type TypedEvent = Event & { type: string };
 type AccessEvent = Event & AuditAttribution & {
   request_id: string; key_id?: string; tool: 'query' | 'read';
   query: string | null; hit_count: number | null; degraded: boolean | null;
-  fields: { returned: { id: string; rev: number; recalled?: boolean }[]; duration_ms?: number };
+  fields: {
+    returned: { id: string; rev: number; recalled?: boolean }[];
+    duration_ms?: number;
+    project_status?: 'omitted' | 'resolved' | 'unknown';
+    project_id?: string;
+    project_name?: string;
+  };
 };
 type AuditEvent = TypedEvent & AuditAttribution & {
   space_id: string;
