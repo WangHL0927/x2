@@ -35,11 +35,12 @@ import type { Hit, SearchResults } from '@/api/types'
 import ConsolePage from '@/components/ConsolePage'
 import KindTag from '@/components/KindTag'
 import QueryError from '@/components/QueryError'
-import { CorrectionLink, TaskCreated, TaskError } from '@/components/TaskNotice'
+import { CorrectionLink, TaskCreated } from '@/components/TaskNotice'
 import { formatSpace } from '@/labels'
 import { type Kind, semanticLabels } from '@/semantics'
 import { formatDay, formatRelativeTime } from '@/utils/datetime'
-import MarkdownSnippet from './MarkdownSnippet'
+import ConsolidationReview from './ConsolidationReview'
+import MarkdownSnippet, { highlight } from './MarkdownSnippet'
 
 import ReadingPane from './ReadingPane'
 import './style.css'
@@ -50,15 +51,15 @@ const defaultPageSize = 20
 const pageSizes = [10, defaultPageSize, 50]
 const recent = 'updated'
 
-function summary(snippet: string, mobile: boolean) {
+function summary(snippet: string, twoLines: boolean, query: string) {
   return (
     snippet && (
       <Typography.Paragraph
-        ellipsis={{ rows: mobile ? 2 : 1 }}
+        ellipsis={{ rows: twoLines ? 2 : 1 }}
         className="app-memory-summary"
         type="secondary"
       >
-        <MarkdownSnippet markdown={snippet} />
+        <MarkdownSnippet markdown={snippet} query={query} />
       </Typography.Paragraph>
     )
   )
@@ -104,12 +105,16 @@ const Memory: React.FC = () => {
   const projects = useProjects()
   const status = useStatusSummary()
   const task = useTaskCreation()
+  const [reviewing, setReviewing] = useState(false)
   const [chosen, setChosen] = useState<string[]>([])
   const resultParams = new URLSearchParams(listParams)
   resultParams.delete('view')
   const selectionScope = resultParams.toString()
   // biome-ignore lint/correctness/useExhaustiveDependencies: Search URL changes reset the selected results.
-  useEffect(() => setChosen([]), [selectionScope])
+  useEffect(() => {
+    setChosen([])
+    setReviewing(false)
+  }, [selectionScope])
   const selectedSpace = spaces.data?.find((item) => item.space === wantedSpace)?.space
   const selectedProject = projects.data?.find(({ id }) => id === wantedProject)
   const selectedKind =
@@ -231,10 +236,10 @@ const Memory: React.FC = () => {
     setParams(next)
   }
 
-  function clearFilters() {
-    setSearchText('')
+  function clearFilters(keepQuery = false) {
+    setSearchText(keepQuery ? q : '')
     updateSearch({
-      q: '',
+      q: keepQuery ? q : '',
       space: '',
       project: '',
       kind: '',
@@ -250,7 +255,9 @@ const Memory: React.FC = () => {
   const filterSelectClass = mobileFilters ? undefined : 'app-filter-select'
   const filterSelectStyle = mobileFilters ? { inlineSize: '100%' } : undefined
   const hasSortOverride = Boolean(q && sort === recent)
+  const directSort = Boolean(xl && q)
   const activeFilters = [
+    q && ['q', formatMessage({ id: 'memory.keyword' }, { q })],
     wantedKind && ['kind', selectedKind ? semantics.kind[selectedKind].label : wantedKind],
     wantedProject && ['project', selectedProject?.name ?? wantedProject],
     wantedSpace && [
@@ -260,7 +267,7 @@ const Memory: React.FC = () => {
     cold && ['cold', formatMessage({ id: 'status.coldPages' })],
     untagged && ['untagged', formatMessage({ id: 'status.untagged' })],
     hasNegativeFeedback && ['negative', semantics.negativeFeedback.label],
-    hasSortOverride && ['sort', formatMessage({ id: 'memory.recentAdmission' })]
+    hasSortOverride && !directSort && ['sort', formatMessage({ id: 'memory.recentAdmission' })]
   ].filter((entry): entry is string[] => Boolean(entry))
   const additionalFilters = (
     <>
@@ -345,7 +352,7 @@ const Memory: React.FC = () => {
     </Button>
   )
   const clearFiltersButton = (
-    <Button onClick={clearFilters}>{formatMessage({ id: 'common.clearFilters' })}</Button>
+    <Button onClick={() => clearFilters()}>{formatMessage({ id: 'common.clearFilters' })}</Button>
   )
 
   const reviewOnly =
@@ -435,6 +442,18 @@ const Memory: React.FC = () => {
             : formatMessage({ id: 'memory.noResults' })
       }
     >
+      {q &&
+        (wantedKind ||
+          wantedSpace ||
+          wantedProject ||
+          cold ||
+          untagged ||
+          needsReview ||
+          hasNegativeFeedback) && (
+          <Button onClick={() => clearFilters(true)}>
+            {formatMessage({ id: 'memory.broaden' })}
+          </Button>
+        )}
       {emptyLibrary && <Link to="/agents">{formatMessage({ id: 'memory.emptyAgentLink' })}</Link>}
     </Empty>
   )
@@ -450,6 +469,7 @@ const Memory: React.FC = () => {
       ? [{ heading: semantics.kind.rule.label }, ...pinned, ...groupedHits]
       : groupedHits
 
+  const ready = selectedHits.length >= 2
   const selectionActions = selectedHits.length > 0 && (
     <Flex gap="small" align="center" wrap="wrap">
       <Typography.Text
@@ -460,18 +480,20 @@ const Memory: React.FC = () => {
           ? formatMessage({ id: 'memory.chosen' }, { count: selectedHits.length })
           : formatMessage({ id: 'memory.selected' }, { count: selectedHits.length })}
       </Typography.Text>
-      <Button
-        loading={task.isPending}
-        disabled={selectedHits.length < 2}
-        onClick={() =>
-          task.mutate(
-            { kind: 'consolidate', page_ids: selectedHits.map(({ id }) => id) },
-            { onSuccess: () => setChosen([]) }
-          )
-        }
-      >
-        {formatMessage({ id: 'task.consolidate' })}
-      </Button>
+      {ready ? (
+        <Button
+          type="primary"
+          disabled={task.isPending}
+          onClick={() => {
+            task.reset()
+            setReviewing(true)
+          }}
+        >
+          {formatMessage({ id: 'memory.reviewSelection' })}
+        </Button>
+      ) : split ? (
+        <Typography.Text type="secondary">{formatMessage({ id: 'memory.more' })}</Typography.Text>
+      ) : null}
       <Button
         type="link"
         disabled={task.isPending}
@@ -485,6 +507,16 @@ const Memory: React.FC = () => {
     </Flex>
   )
   function rowTitle(hit: Hit) {
+    const reason =
+      hit.kind === 'rule'
+        ? formatMessage({ id: 'memory.pinnedHint' })
+        : !canWrite.has(hit.space)
+          ? formatMessage({ id: 'memory.readOnly' })
+          : groupAnchor && groupAnchor.space !== hit.space
+            ? formatMessage({ id: 'memory.sameSpace' })
+            : selectedHits.length >= 8 && !chosen.includes(hit.id)
+              ? formatMessage({ id: 'memory.limit' })
+              : undefined
     return (
       <>
         {showSelection && (
@@ -492,13 +524,8 @@ const Memory: React.FC = () => {
             className="memory-choice"
             aria-label={formatMessage({ id: 'task.choose' }, { title: hit.title })}
             checked={chosen.includes(hit.id)}
-            disabled={
-              hit.kind === 'rule' ||
-              !canWrite.has(hit.space) ||
-              task.isPending ||
-              Boolean(groupAnchor && groupAnchor.space !== hit.space) ||
-              (selectedHits.length >= 8 && !chosen.includes(hit.id))
-            }
+            title={reason}
+            disabled={task.isPending || Boolean(reason)}
             onChange={(event) => {
               task.reset()
               setChosen((keys) =>
@@ -510,6 +537,7 @@ const Memory: React.FC = () => {
         <Link
           to={`/memory/${hit.id}${detailSearch}`}
           title={hit.title}
+          aria-label={hit.title}
           className="app-memory-title"
           aria-keyshortcuts={split ? 'ArrowUp ArrowDown' : undefined}
           data-memory={split ? hit.id : undefined}
@@ -545,7 +573,7 @@ const Memory: React.FC = () => {
               : undefined
           }
         >
-          {hit.title}
+          {highlight(hit.title, q)}
         </Link>
         {hit.kind !== 'knowledge' && <KindTag kind={hit.kind} />}
         {hit.has_negative_feedback && (
@@ -616,7 +644,33 @@ const Memory: React.FC = () => {
         <Alert type="warning" showIcon title={formatMessage({ id: 'memory.vectorDegraded' })} />
       )}
       {task.isSuccess && <TaskCreated kind="consolidate" id={task.data?.id} />}
-      {task.error && <TaskError error={task.error} />}
+      {reviewing && ready && (
+        <ConsolidationReview
+          hits={selectedHits}
+          error={task.error}
+          pending={task.isPending}
+          close={() => {
+            task.reset()
+            setReviewing(false)
+          }}
+          remove={(id) => {
+            task.reset()
+            setChosen((keys) => keys.filter((key) => key !== id))
+            if (selectedHits.length <= 2) setReviewing(false)
+          }}
+          submit={() =>
+            task.mutate(
+              { kind: 'consolidate', page_ids: selectedHits.map(({ id }) => id) },
+              {
+                onSuccess: () => {
+                  setReviewing(false)
+                  setChosen([])
+                }
+              }
+            )
+          }
+        />
+      )}
       <Card variant="borderless" size={mobileFilters || xl ? 'small' : 'medium'}>
         <Flex vertical gap="middle">
           <Flex align="center" gap="middle">
@@ -643,6 +697,7 @@ const Memory: React.FC = () => {
                 })
               }}
             />
+            {directSort && sortFilter}
             {xl && reviewFilter}
             {!mobileFilters && filterToggle}
           </Flex>
@@ -662,7 +717,7 @@ const Memory: React.FC = () => {
                 align={mobileFilters ? 'stretch' : 'center'}
               >
                 {additionalFilters}
-                {sortFilter}
+                {!directSort && sortFilter}
               </Flex>
             )}
           </div>
@@ -682,10 +737,18 @@ const Memory: React.FC = () => {
                   }}
                   onClose={(event) => {
                     event.preventDefault()
-                    updateSearch({ [key]: '', page: '1' })
+                    updateSearch(
+                      key === 'q' ? { q: '', sort: '', page: '1' } : { [key]: '', page: '1' }
+                    )
                   }}
                 >
-                  {label}
+                  {key === 'q' ? (
+                    <span className="memory-query-label" title={q}>
+                      {label}
+                    </span>
+                  ) : (
+                    label
+                  )}
                 </Tag>
               ))}
               {clearFiltersButton}
@@ -757,8 +820,17 @@ const Memory: React.FC = () => {
                       {hit.latest_correction && (
                         <CorrectionLink correction={hit.latest_correction} />
                       )}
-                      {q && summary(hit.snippet, false)}
+                      {q && summary(hit.snippet, true, q)}
                       <div className="memory-entry-meta">
+                        {q &&
+                          hit.tags
+                            .filter((tag) => tag.toLowerCase().includes(q.toLowerCase()))
+                            .slice(0, 3)
+                            .map((tag) => (
+                              <Tag key={tag} className="memory-result-tag">
+                                #{highlight(tag, q)}
+                              </Tag>
+                            ))}
                         {[
                           ...hit.projects,
                           ...(hit.space === ownSpace
@@ -816,7 +888,7 @@ const Memory: React.FC = () => {
                       {item.latest_correction && (
                         <CorrectionLink correction={item.latest_correction} />
                       )}
-                      {q && summary(item.snippet, mobileFilters)}
+                      {q && summary(item.snippet, mobileFilters, q)}
                     </Flex>
                   )
               },

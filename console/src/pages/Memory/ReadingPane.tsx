@@ -23,7 +23,7 @@ type Props = {
   select: (index: number) => void
 }
 
-function Contents({ hit }: { hit: Hit }) {
+export function Contents({ hit }: { hit: Hit }) {
   const { formatMessage: t } = useIntl()
   const query = useQuery({
     queryKey: ['page', hit.id],

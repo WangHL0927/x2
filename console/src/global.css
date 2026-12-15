@@ -8,6 +8,7 @@
 }
 
 .app-root,
+.memory-compare,
 .memory-editor {
   --app-space: var(--ant-padding-lg);
   --app-space-md: var(--ant-padding);

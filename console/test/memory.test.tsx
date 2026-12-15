@@ -1,6 +1,6 @@
 import { MessageChannel } from 'node:worker_threads'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Grid } from 'antd'
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -187,4 +187,98 @@ it('reads the focused result, keeps batch choices while moving, and returns to t
   } finally {
     breakpoint.mockRestore()
   }
+})
+
+function searchLibrary(url: string) {
+  const tasks: unknown[] = []
+  const queries: { q: string; kind?: string }[] = []
+  const hits = ['Release [v1]', 'Release plans', 'Notes', 'Other space'].map((title, i) => ({
+    ...hit(i === 3 ? 'team:second' : 'global', title, []),
+    id: String(i),
+    snippet: 'Details for **[V1]**'
+  }))
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    function ok(result: unknown) {
+      return Response.json({ code: 0, result })
+    }
+    if (path === '/v1/status/get') return ok(draftStatusFixture())
+    if (path === '/v1/space/list')
+      return ok({
+        items: ['global', 'team:second'].map((space) => ({
+          space,
+          access: 'write',
+          page_count: 3
+        })),
+        total: 2
+      })
+    if (path === '/v1/memory/query') {
+      queries.push(body)
+      return ok(
+        body.kind ? { hits: [], pinned: [], total: 0 } : { hits, pinned: [], total: hits.length }
+      )
+    }
+    if (path === '/v1/page/get')
+      return ok({
+        ...hits[Number(body.id)],
+        body: `Content ${body.id}`,
+        next_offset: null,
+        status: 'active'
+      })
+    if (path === '/v1/task/create') {
+      tasks.push(body)
+      if (tasks.length === 1)
+        return Response.json(
+          { code: 40017, message: 'conflict', details: { reason: 'task_overlap' } },
+          { status: 409 }
+        )
+      return ok({ id: 'queued-task' })
+    }
+    return ok({ items: [], total: 0 })
+  })
+  mountMemory(url)
+  return { tasks, queries }
+}
+
+it('keeps the literal search term when broadening an empty result and marks matching text', async () => {
+  const { queries } = searchLibrary('/memory?q=%5Bv1%5D&kind=fragment')
+  fireEvent.click(await screen.findByRole('button', { name: messages['memory.broaden'] }))
+  const result = await screen.findByRole('link', { name: 'Release [v1]' })
+  expect(queries.at(-1)?.q).toBe('[v1]')
+  expect(queries.at(-1)?.kind).toBeUndefined()
+  expect(within(result).getByText('[v1]', { selector: 'mark' })).toBeTruthy()
+  expect(screen.getAllByText('[V1]', { selector: 'mark' })).toHaveLength(4)
+})
+
+it('reviews all choices before queueing, preserves them on conflict and submits only the remaining pages', async () => {
+  const { tasks } = searchLibrary('/memory')
+  for (const name of [/Release .*v1/, /Release plans/, /Notes/]) {
+    fireEvent.click(await screen.findByRole('checkbox', { name }))
+  }
+  expect(screen.getByRole('checkbox', { name: /Other space/ })).toHaveProperty('disabled', true)
+  const review = () =>
+    fireEvent.click(screen.getByRole('button', { name: messages['memory.reviewSelection'] }))
+  review()
+  const dialog = within(await screen.findByRole('dialog'))
+  await dialog.findByText('Content 0')
+  await dialog.findByText('Content 1')
+  fireEvent.click(dialog.getByRole('button', { name: messages['memory.return'] }))
+  expect(tasks).toHaveLength(0)
+  review()
+  const submit = () =>
+    fireEvent.click(screen.getByRole('button', { name: messages['memory.queue'] }))
+  submit()
+  const conflict = `HTTP 409 · ${messages['task.overlap']}`
+  await screen.findByText(conflict)
+  expect(tasks).toEqual([{ kind: 'consolidate', page_ids: ['0', '1', '2'], return_id: true }])
+  fireEvent.click(screen.getByLabelText('移除《Release plans》'))
+  await screen.findByText('Content 2')
+  expect(screen.queryByText(conflict)).toBeNull()
+  submit()
+  expect(
+    (await screen.findByRole('link', { name: messages['task.view'] })).getAttribute('href')
+  ).toBe('/tasks?id=queued-task')
+  expect(tasks.at(-1)).toEqual({ kind: 'consolidate', page_ids: ['0', '2'], return_id: true })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('checkbox', { name: /Notes/ })).toHaveProperty('checked', false)
 })

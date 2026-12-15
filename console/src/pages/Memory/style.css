@@ -109,3 +109,68 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
+.memory-match,
+.app-memory-summary mark {
+  background: var(--ant-color-warning-bg-hover);
+  color: var(--ant-color-text);
+  border-radius: var(--ant-border-radius-sm);
+}
+.memory-result-tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.memory-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ant-margin);
+}
+.memory-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ant-margin-sm);
+  min-width: 0;
+  height: clamp(16rem, 100dvh - 21rem, 42rem);
+}
+.memory-column .memory-reader-body {
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: var(--ant-border-radius-lg);
+  padding: var(--ant-padding);
+}
+.memory-review-set .ant-tag {
+  max-width: min(100%, 23rem);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ant-margin-xxs);
+  margin: 0;
+}
+.memory-review-set .ant-tag > span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.memory-compare .ant-modal-body {
+  max-height: calc(100dvh - 10rem);
+  overflow: auto;
+}
+@media (max-width: 767px) {
+  .memory-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .memory-column {
+    height: 38dvh;
+  }
+}
+
+.memory-query-label {
+  display: inline-block;
+  max-width: min(22rem, 45vw);
+  vertical-align: bottom;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.memory-column .ant-select {
+  width: 100%;
+}
