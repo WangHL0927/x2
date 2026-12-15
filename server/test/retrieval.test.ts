@@ -141,6 +141,22 @@ test('identifier lookup finds current text only and ranks it above semantic matc
   assert.ok(hits[0].snippet.includes(sha));
 });
 
+test('an issue number in a question cannot promote another project over the topic', async t => {
+  const f = await retrievalFixture(t, { configureModels: false });
+  const alpha = await f.createProject('alpha');
+  const beta = await f.createProject('beta');
+  const topic = await f.seed('Alpha release', { body: 'Merged alpha#417' });
+  const other = await f.seed('Other notes', { body: 'Merged #417' });
+  const local = await f.seed('Release log', { body: 'Merged #418' });
+  await f.db.query('insert into page_project (page_id, project_id) values ($1, $2), ($3, $4), ($5, $2)', [topic, alpha, other, beta, local]);
+  for (const project of [undefined, 'alpha']) {
+    const { hits } = await f.mcp('query', { q: 'alpha PR #417', project });
+    assert.equal(hits[0].id, topic);
+  }
+  assert.equal((await f.mcp('query', { q: 'alpha PR #418', project: 'alpha' })).hits[0].id, local);
+  assert.equal((await f.mcp('query', { q: '#417' })).hits[0].id, other);
+});
+
 test('agent project hint keeps shared rules pinned and leaves other projects searchable', async t => {
   const f = await retrievalFixture(t, { configureModels: false });
   const here = await f.createProject('alpha');

@@ -120,21 +120,26 @@ const identifierFormats = [
 ];
 
 // Only literal ASCII identifiers enter the database pattern. Never strip a repository from repo#123.
-function identifierQuery(key: string) {
+function identifierQuery(key: string, projectId: string | null) {
   const tokens = key.match(/(?<![a-z0-9_#-])(?:#\d+|[a-z0-9][a-z0-9_-]{2,63})(?![a-z0-9_-])/g) ?? [];
   const ids = [...new Set(tokens.filter(token => identifierFormats.some(format => format.test(token))))];
   if (!ids.length) return;
-  const alternatives = ids.map(id => shortCommit.test(id) ? `${id}(?:[a-f0-9]{${40 - id.length}})?` : id);
+  // Issue numbers repeat across repositories. Only boost them in a question within a known project.
+  const standalone = ids.includes(key);
+  const scopedIssue = !standalone && ids.every(id => id.startsWith('#'));
+  if (scopedIssue && !projectId) return;
+  const literals = standalone || scopedIssue ? ids : ids.filter(id => !id.startsWith('#'));
+  const alternatives = literals.map(id => shortCommit.test(id) ? `${id}(?:[a-f0-9]{${40 - id.length}})?` : id);
   const pattern = `(?<![a-z0-9_#-])(?:${alternatives.join('|')})(?![a-z0-9_-])`;
   // A bare number can also be a date or an ordinary search term.
-  return { pattern, only: ids.includes(key) && !/^\d+$/.test(key) };
+  return { pattern, scopedIssue, only: standalone && !/^\d+$/.test(key) };
 }
 
 async function searchMatches(db: Database, spaceIds: string[],
   input: Omit<z.infer<typeof memoryQueryInput>, 'spaces' | 'project' | 'q'>,
   projectId: string | null, mode: 'memory' | 'review' | 'httpUser' | 'httpAgent', terms: string[], titleQuery: string,
   embedding: Embedding, vector: number[] | null, browse: boolean, excludeIds: string[] = [], readableSpaceIds = spaceIds,
-  options: { coldWindow?: ReturnType<typeof coldPageWindow>; identifier?: string; pinning?: boolean } = {}) {
+  options: { coldWindow?: ReturnType<typeof coldPageWindow>; identifier?: ReturnType<typeof identifierQuery>; pinning?: boolean } = {}) {
   const { coldWindow, identifier, pinning } = options;
   const related = mode === 'review';
   const http = mode === 'httpUser' || mode === 'httpAgent';
@@ -157,7 +162,7 @@ async function searchMatches(db: Database, spaceIds: string[],
   const result = await db.query<{ total: number } & (Hit | { id: null })>(`
     with eligible as (
       select p.id, p.tags, p.title_key, p.updated_at, ${inProject} as in_project, p.embedding_model,
-        case when $13::text is null then 0
+        case when $13::text is null ${identifier?.scopedIssue ? `or not ${inProject}` : ''} then 0
           else coalesce(nullif(regexp_instr(p.body, $13, 1, 1, 0, 'i'), 0),
             case when p.title_key ~* $13 or array_to_string(p.tags, ' ') ~* $13 then -1 else 0 end)
         end as exact_at
@@ -227,7 +232,7 @@ async function searchMatches(db: Database, spaceIds: string[],
     ${related ? visibleDrafts('$1') : ''}
     order by ${orderFields.map(field => 'batch.' + field).join(', ')}`,
   [spaceIds, terms, vector && JSON.stringify(vector), input.rows, (input.page - 1) * input.rows,
-    excludeIds, projectId, input.kind ?? null, embedding.modelLabel, embedding.minSimilarity, browse, titleQuery, identifier ?? null,
+    excludeIds, projectId, input.kind ?? null, embedding.modelLabel, embedding.minSimilarity, browse, titleQuery, identifier?.pattern ?? null,
     ...(http ? [readableSpaceIds] : []), ...(coldWindow ?? [])]);
 
   const hits = result.filter(row => row.id !== null).map(({ total, ...hit }) => hit);
@@ -260,7 +265,7 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
   const spaceIds = selected.map(space => space.id);
   const embedding = ctx.embedding ?? await loadEmbedding(db, rights.tenant_id);
   const key = textKey(input.q);
-  const identifier = identifierQuery(key);
+  const identifier = identifierQuery(key, projectId);
   const terms = identifier?.only ? [] : queryTerms(input.q);
   const browse = key === '';
   let vector: number[] | null = null;
@@ -275,7 +280,7 @@ export async function query(ctx: Context, raw: unknown, signal?: AbortSignal) {
     }
   }
   const mode = !http ? 'memory' : actor.principal_type === 'user' ? 'httpUser' : 'httpAgent';
-  const options = { coldWindow, identifier: identifier?.pattern };
+  const options = { coldWindow, identifier };
   const pinned = browse || input.kind ? [] : (await searchMatches(db, spaceIds,
     { ...input, kind: 'rule', rows: 3, page: 1 }, projectId, mode,
     terms, key, embedding, vector, browse, [], rights.read_space_ids, { ...options, pinning: true })).hits;
