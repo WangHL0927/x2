@@ -338,7 +338,7 @@ REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且
 
 列表的 `result` 为 `{items, total}`。每项含 `id, op, state, title, proposed, target, submitter, channel, created_at, decided_at, merge_target_id, merge_target_title, review_error`。没有拟议类别时 `proposed.kind` 为 `null`，`target` 为 `{kind}`，无目标页时为 `null`。列表与详情均含 `submitter: {type, id, name}` 和 `channel`。
 
-`/draft/get` 按空间权限显示来源、关联页、后续草稿和裁决详情。`followup_draft` 为 `{id, title}`，没有后续草稿或其空间不可读时为 `null`。`page_titles` 以页 ID 为键，列出当前裁决里可见的重复页、冲突页和目标页标题。
+`/draft/get` 按空间权限显示来源、关联页、后续草稿和裁决详情。`followup_draft` 为 `{id, title}`，只指向本轮的后续草稿。没有后续草稿、已退回原稿重审或后续草稿空间不可读时为 `null`。`page_titles` 以页 ID 为键，列出当前裁决里可见的重复页、冲突页和目标页标题。
 
 #### 自动审核与重试
 
@@ -357,6 +357,7 @@ REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且
 - REST 与 MCP 提交的 `proposed.kind` 和审核修订的 `kind` 只接受 `rule`、`knowledge`。服务端发布时保留审核通过的 `rule`。其余页若发布后 `rev = 1` 且完整正文不足 300 个 Unicode 字符，写为 `fragment`，否则写为 `knowledge`。
 - 用户可通过或驳回 `pending`、`queued_human` 草稿，可将待人工草稿送回 `pending`。`/draft/requeue` 返回 `{requeued}`。
 - 收录写入正式页并在裁决保留 `page_id`。页内容变化和删除递增 `rev`。普通裁决遇到 `conflict`（如 `base_rev` 已过期）或 `target_not_active` 时，草稿记为 `rejected`，`decision.reason` 保留原错误码。合并或取代会生成后续更新草稿，原草稿标为 `merged`。审核修订后的正文留在 `decision.revision.body`。
+- 自动合并或取代遇到版本冲突时，若目标页仍有效、提交者仍有相关写权限且原稿本身未过期，服务端从原稿重新审核。原稿回到 `pending`，`review_error` 为 `conflict`，分别等待 30 秒和 60 秒，最多重审两次。再次冲突时原稿以 `conflict` 驳回。已生成的过期续稿按冲突驳回，保留记录。重审会重新读取目标页，仍需合并时生成新的续稿，内容已被完整收录时可以按重复驳回。普通编辑、人工裁决和整理任务沿用各自的冲突处理规则。
 - 用户可改判 AI 驳回的创建、更新或整理。改判发布遇到上述错误时返回 409 `publication_failed`，具体原因为 `details.context.reason`，审计记为 `overrule_failed`。创建或更新保留原裁决。整理草稿记为 `rejected`，保留原错误码，并将原裁决放在 `decision.prior_review`。成功改判也保留 `decision.prior_review`。
 - 任务生成的草稿在发布时遇到冲突，或规则裁决为 `conflict` 时，按[任务重试规则](#任务何时重试)处理。技术性驳回（`ai_failed`）清除任务的冷却标记。其余驳回写入冷却标记。
 

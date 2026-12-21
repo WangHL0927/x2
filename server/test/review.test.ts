@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { after, before, test } from 'node:test';
 import type { Actor } from '../src/access/auth.ts';
 import { embeddingResponse, fixtureUser, fixtureAgent, fixtureKey, fixtureSpace, testDatabaseUrl } from './fixtures.ts';
-import { createDraft, fixtureAgentModel, fixtureEmbedding, fixtureProvider, mockModelBaseURL, mockModels, retrievalFixture, toolMessage } from './retrieval-fixtures.ts';
+import { createDraft, fixtureAgentModel, fixtureEmbedding, fixtureProvider, mockModelBaseURL, mockModels, retrievalFixture, toolMessage, toolReply } from './retrieval-fixtures.ts';
 import { createPool, database } from '../src/shared/db.ts';
 import { buildServer } from '../src/main.ts';
 import { migrate } from '../src/shared/migrate.ts';
@@ -245,8 +245,7 @@ test('drafts from a disabled agent are rejected without calling the model', asyn
 
 test('merge and supersede create reviewed updates against the target revision', async t => {
   for (const [scenario, outcome] of [
-    ['extend', 'merge'], ['correct', 'supersede'], ['nochain', 'merge'], ['stale', 'supersede'], ['raced', 'merge'],
-    ['pin', 'merge']
+    ['extend', 'merge'], ['correct', 'supersede'], ['nochain', 'merge'], ['pin', 'merge']
   ] as const) {
     await t.test(scenario, async t => {
       const title = `reviewfixture${scenario}`;
@@ -268,17 +267,9 @@ test('merge and supersede create reviewed updates against the target revision', 
         ...(scenario === 'extend' && { space: 'team:review-private' }),
         proposed: { title, kind: scenario === 'pin' ? 'rule' : 'knowledge', body: proposed, tags: ['calibration'] } }));
       let childVerdicts = 0;
-      const advanceTarget = async () => {
-        const winner = await submit(draft(title, { op: 'update', target_page_id: target, base_rev: 1,
-          proposed: { body: 'A competing revision won.' } }));
-        await result(post('/v1/draft/approve', { id: winner, reason: 'Competing revision' }));
-      };
-      mockModels(t, async ({ context }) => {
+      mockModels(t, ({ context }) => {
         if (!context) return;
-        if (context.stage === 'merge') {
-          if (scenario === 'raced') await advanceTarget();
-          return { body: revised, tags: ['merge suggestion'] };
-        }
+        if (context.stage === 'merge') return { body: revised, tags: ['merge suggestion'] };
         if (context.draft.op === 'create') {
           return approve({ outcome, target_page_id: target, tags: ['ignore first stage'] });
         }
@@ -290,14 +281,6 @@ test('merge and supersede create reviewed updates against the target revision', 
       assert.equal(await runReviewBatch(db, {}), 1);
       const original = await decision(parent);
       const currentPage = () => db.one('select rev, body from page where id = $1', [target]);
-      if (scenario === 'raced') {
-        assert.equal(original.state, 'rejected');
-        assert.equal(original.decision.reason, 'conflict');
-        assert.equal(await db.one('select id from draft where generated_from_draft_id = $1', [parent]), null);
-        assert.deepEqual(await currentPage(), { rev: 2, body: 'A competing revision won.' });
-        assert.equal(await runReviewBatch(db, {}), 0);
-        return;
-      }
       assert.equal(original.state, 'merged');
       assert.equal(original.decision.final_tags, undefined);
       assert.equal(original.decision.model_outcome, outcome);
@@ -321,18 +304,13 @@ test('merge and supersede create reviewed updates against the target revision', 
         { kind: scenario === 'pin' ? 'rule' : null });
       assert.deepEqual(await db.one('select tags from page where id = $1', [target]), { tags: ['calibration'] });
 
-      if (scenario === 'stale') await advanceTarget();
       const checks = scenario === 'nochain' ? 3 : 1;
       for (let i = 0; i < checks; i++) {
         if (i) await allowRetryNow(followup as string);
         assert.equal(await runReviewBatch(db, {}), 1);
       }
       const checked = await decision(followup as string);
-      if (scenario === 'stale') {
-        assert.equal(checked.state, 'rejected');
-        assert.equal(checked.decision.reason, 'conflict');
-        assert.deepEqual(await currentPage(), { rev: 2, body: 'A competing revision won.' });
-      } else if (scenario === 'nochain') {
+      if (scenario === 'nochain') {
         assert.equal(checked.state, 'rejected');
         assert.equal(checked.review_error, 'ai_invalid_response');
         assert.deepEqual(await currentPage(), { rev: 1, body: previous });
@@ -356,6 +334,117 @@ test('merge and supersede create reviewed updates against the target revision', 
         }
       }
       assert.equal(await runReviewBatch(db, {}), 0);
+    });
+  }
+});
+
+test('automatic merge conflicts recheck the original against the winning revision', async t => {
+  for (const scenario of ['before-merge', 'during-merge', 'before-followup', 'during-followup', 'busy', 'duplicate', 'archive', 'revoked']) {
+    await t.test(scenario, async t => {
+      const title = 'reviewconflict' + scenario;
+      const proposed = 'Calibration is quarterly.';
+      const { id: target } = (await db.one<{ id: string }>(`
+        insert into page (space_id, title, title_key, kind, body)
+        values ($1, $2, $2, 'knowledge', 'Initial value.') returning id`, [projectId, title]))!;
+      const parent = await submit(draft(title, { proposed: { title, kind: 'knowledge', body: proposed, tags: ['calibration'] } }));
+      const currentPage = () => db.one('select rev, body from page where id = $1', [target]);
+      let version = 1;
+      const advanceTarget = async () => {
+        const winner = await submit(draft(title, { op: 'update', target_page_id: target, base_rev: version,
+          proposed: { body: scenario === 'duplicate' ? proposed : 'Competing change ' + (version + 1) } }));
+        await result(post('/v1/draft/approve', { id: winner, reason: 'Competing revision' }));
+        version++;
+      };
+      mockModels(t, async ({ context, messages }) => {
+        if (!context) return;
+        if (context.updated_merge_target && messages?.at(-1)?.role === 'user') {
+          return toolReply('read', { id: context.updated_merge_target });
+        }
+        if (context.stage === 'merge') {
+          if (context.target.rev > 1) {
+            const read = messages?.find(message => message.role === 'tool');
+            const latest = JSON.parse(String(read?.content)).body;
+            return { body: latest + '\n' + proposed, tags: ['combined'] };
+          }
+          if (scenario === 'during-merge') await advanceTarget();
+          return { body: 'Initial value. ' + proposed, tags: ['merge suggestion'] };
+        }
+        if (context.draft.op === 'create') {
+          if (scenario === 'before-merge' && version === 1) await advanceTarget();
+          if (scenario === 'duplicate' && version > 1) return approve({ outcome: 'reject', duplicate_of: target });
+          return approve({ outcome: scenario === 'before-followup' ? 'supersede' : 'merge', target_page_id: target });
+        }
+        if (scenario === 'during-followup' && version === 1) {
+          await advanceTarget();
+          return approve({ outcome: 'reject', reason: 'Based on the previous version' });
+        }
+        return approve({ tags: ['combined'] });
+      });
+      await setReviewModels(mockModelBaseURL);
+      await runReviewBatch(db, {});
+      if (scenario === 'archive') {
+        await db.query("update page set status = 'archived', rev = rev + 1 where id = $1", [target]);
+        await runReviewBatch(db, {});
+        const archived = await decision(parent);
+        assert.equal(archived.state, 'merged');
+        assert.equal((await decision(archived.followup_draft!.id)).decision.reason, 'target_not_active');
+        return;
+      }
+      const rounds = scenario === 'busy' ? 3 : 1;
+      for (let i = 0; i < rounds; i++) {
+        const stale = (await decision(parent)).followup_draft;
+        if (scenario !== 'during-merge' && scenario !== 'before-merge') {
+          assert.ok(stale);
+          if (scenario !== 'during-followup') await advanceTarget();
+          await runReviewBatch(db, {});
+          const failed = await decision(stale.id);
+          assert.equal(failed.state, 'rejected');
+          assert.equal(failed.decision.reason, 'conflict');
+        }
+        assert.deepEqual(await currentPage(), { rev: version,
+          body: scenario === 'duplicate' ? proposed : 'Competing change ' + version });
+        assert.equal(await runReviewBatch(db, {}), 0);
+        if (i === 2) {
+          const exhausted = await decision(parent);
+          assert.equal(exhausted.state, 'rejected');
+          assert.equal(exhausted.decision.reason, 'conflict');
+          assert.equal(exhausted.followup_draft?.id, stale?.id);
+          return;
+        }
+        const queued = await decision(parent);
+        assert.equal(queued.state, 'pending');
+        assert.equal(queued.followup_draft, null);
+        assert.ok(queued.review_retry_at);
+        if (scenario === 'revoked') {
+          await db.query("update space_grant set access = 'read' where space_id = $1 and principal_type = 'agent'", [projectId]);
+          try {
+            await allowRetryNow(parent);
+            await runReviewBatch(db, {});
+            assert.equal((await decision(parent)).decision.reason, 'submitter_lost_write');
+            assert.deepEqual(await currentPage(), { rev: 2, body: 'Competing change 2' });
+          } finally {
+            await db.query("update space_grant set access = 'write' where space_id = $1 and principal_type = 'agent'", [projectId]);
+          }
+          return;
+        }
+        await allowRetryNow(parent);
+        await runReviewBatch(db, {});
+        const retry = await decision(parent);
+        if (scenario === 'duplicate') {
+          assert.equal(retry.state, 'rejected');
+          assert.equal(retry.decision.duplicate_of, target);
+          assert.equal(retry.followup_draft, null);
+          assert.deepEqual(await currentPage(), { rev: 2, body: proposed });
+          return;
+        }
+        assert.equal(retry.state, 'merged');
+        assert.ok(retry.followup_draft);
+        assert.notEqual(retry.followup_draft.id, stale?.id);
+      }
+      await runReviewBatch(db, {});
+      const latest = (await decision(parent)).followup_draft!;
+      assert.equal((await decision(latest.id)).state, 'approved');
+      assert.deepEqual(await currentPage(), { rev: 3, body: 'Competing change 2\n' + proposed });
     });
   }
 });

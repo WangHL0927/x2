@@ -252,7 +252,7 @@ export async function readDraft({ db, actor }: Context, raw: unknown) {
     db.one<{ id: string; title: string | null }>(`
       select d.id, coalesce(d.proposed->>'title', p.title) as title
       from draft d left join page p on p.id = d.target_page_id and p.space_id = d.space_id
-      where d.generated_from_draft_id = $1 and d.space_id = any($2::uuid[])`, [id, rights.read_space_ids])
+      where d.generated_from_draft_id = $1 and not d.merge_obsolete and d.space_id = any($2::uuid[])`, [id, rights.read_space_ids])
   ]);
   const canOverrule = display.can_review && draft.state === 'rejected' && draft.decision?.reviewer_type === 'ai';
   if (draft.op !== 'consolidate') return { ...display, followup_draft };

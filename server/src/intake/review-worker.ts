@@ -31,6 +31,7 @@ type Candidate = Draft & {
   evidence: { locator: string; snippet?: string; observed_at?: string }[];
   target: Target | null;
   target_body: string | null;
+  merge_retry_target_id: string | null;
   tags_expected: TagState | null;
 };
 
@@ -41,6 +42,7 @@ const rejectAfterRetries = new Set<ReviewError>([...judgmentFailure, ...runBudge
   'context_budget', 'ai_context_exceeded', 'ai_output_truncated', 'delete_coverage_stale']);
 const initialBackoffSeconds = 30;
 const maxBackoffSeconds = 3600;
+const mergeRetryLimit = 2;
 const eligibleForReview = `d.state = 'pending' and (d.review_retry_at is null or d.review_retry_at <= now())`;
 function rule(action: Assessment['action'], reason: string): Assessment {
   return { action, reason, reviewer_type: 'rule' };
@@ -76,7 +78,10 @@ async function validGrounds(db: Database, draft: Candidate, readPages: Map<strin
   return true;
 }
 
+type MergeTarget = { id: string; space_id: string; rev: number };
+
 type ReviewAttempt = {
+  mergeTarget?: MergeTarget;
   deadline: number;
   budget?: RunBudget;
   promptVersion?: string;
@@ -121,6 +126,16 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
 
   const reviewRights = await access(db, principal);
   if (!reviewRights.write_space_ids.includes(draft.space_id)) return rule('reject', 'submitter_lost_write');
+  // A corrected page may no longer match the original query or have an up-to-date index.
+  if (draft.merge_retry_target_id) {
+    const retry = await db.one<PageManifest & Pick<Page, 'kind' | 'space_id'>>(`
+      select ${pageManifestColumns}, p.kind, p.space_id from page p
+      where p.id = $1 and p.status = 'active' and p.space_id = any($2::uuid[])`,
+    [draft.merge_retry_target_id, reviewRights.write_space_ids]);
+    if (!retry) return rule('reject', 'conflict');
+    attempt.mergeTarget = retry;
+    related = [retry, ...related.filter(page => page.id !== retry.id)];
+  }
   const spaces = new Map(reviewRights.spaces.map(({ space, id }) => [space, id]));
   related = related.filter(page => reviewRights.read_space_ids.includes(page.space_id));
   const relatedPages = related.map(({ space_id, ...page }) => ({
@@ -138,6 +153,7 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
       ...(draft.explicit && { explicit: true }), source_type: draft.source_type, evidence },
     ...(group ? { original_pages: group.pages.map(({ body: _body, ...page }) => page), target: group.target.id }
       : { target: draft.target, related_pages: relatedPages }),
+    ...(draft.merge_retry_target_id && { updated_merge_target: draft.merge_retry_target_id }),
     allow_merge: allowMerge, tag_vocabulary
   });
   const outline = body === undefined ? undefined : () => input({
@@ -155,6 +171,9 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
   const verdict = await review.stage<ReviewVerdict>('review', null,
     draft.op === 'delete' ? deletionVerdictToolSpec : verdictToolSpec);
   if ('error' in verdict) return verdict;
+  if (draft.merge_retry_target_id && !review.readPages.has(draft.merge_retry_target_id)) {
+    return { error: 'ai_invalid_references', model: ai.model, prompt_version: ai.prompt_version };
+  }
   const { data } = verdict;
   const grounds = data.basis === 'obsolete' ? data.grounds : undefined;
   if (data.basis === 'obsolete' && !await validGrounds(db, draft, review.readPages, grounds)) {
@@ -200,6 +219,7 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
     const mergeRights = await access(db, principal);
     if (!mergeRights.write_space_ids.includes(relatedTarget.space_id)
         || !mergeRights.write_space_ids.includes(draft.space_id)) return invalidAssessment(assessment);
+    attempt.mergeTarget = relatedTarget;
     const target = await db.one<PageManifest>(`
       select ${pageManifestColumns} from page p where p.id = $1 and p.space_id = $2 and p.rev = $3
         and p.status = 'active'`, [relatedTarget.id, relatedTarget.space_id, relatedTarget.rev]);
@@ -260,6 +280,56 @@ async function recordReviewFailure(tx: PoolClient, draft: Draft, failure: Review
   return reject;
 }
 
+// Only automatic merges can be replayed. Reassess the original contribution, never
+// transplant a replacement body from an older revision onto the winning page.
+async function recoverStaleMerge(tx: PoolClient, rights: Access, current: Draft, attempt: ReviewAttempt) {
+  const parentId = current.generated_from_draft_id;
+  const target = parentId && current.target_page_id && current.base_rev !== null
+    ? { id: current.target_page_id, space_id: current.space_id, rev: current.base_rev }
+    : attempt.mergeTarget;
+  if (!target || !rights.write_space_ids.includes(current.space_id)) return;
+  if (!rights.write_space_ids.includes(target.space_id)) return 'submitter_lost_write';
+
+  const { rows: [page] } = await tx.query<{ rev: number; status: string }>(
+    'select rev, status from page where id = $1 and space_id = $2 for update', [target.id, target.space_id]);
+  if (page?.status !== 'active') return page?.status === 'archived' ? 'target_not_active' : 'target_not_found';
+  if (page.rev === target.rev) return;
+
+  const { rows: [source] } = await tx.query<Draft & { merge_retries: number }>(`
+    select * from draft where id = $1 and state = $2 and principal_type = $3 and principal_id = $4
+      and space_id = any($5::uuid[]) and task_id is null and generated_from_draft_id is null
+      and (op = 'create' or (op = 'update' and exists (
+        select from page p where p.id = draft.target_page_id and p.space_id = draft.space_id
+          and p.status = 'active' and p.rev = draft.base_rev)))
+    for update`, [parentId ?? current.id, parentId ? 'merged' : 'pending',
+    current.principal_type, current.principal_id, rights.write_space_ids]);
+  if (!source) return 'conflict';
+
+  const reviewer = await builtinPrincipal(tx, rights.tenant_id, 'reviewer');
+  if (source.merge_retries >= mergeRetryLimit) {
+    if (parentId) await decideDraft(tx, rights, source, rule('reject', 'conflict'), reviewer, 'review');
+    return 'conflict';
+  }
+  if (parentId) {
+    await decideDraft(tx, rights, current, { ...rule('reject', 'conflict'), run_id: attempt.run?.runId },
+      reviewer, 'review');
+    await tx.query('update draft set merge_obsolete = true where id = $1', [current.id]);
+  }
+  await tx.query(`
+    update draft set state = 'pending', decision = null, decided_at = null,
+      merge_retries = merge_retries + 1, merge_retry_target_id = $2, review_error = 'conflict',
+      review_attempts = review_attempts + 1, review_retry_at = now() + $3 * interval '1 second'
+    where id = $1`, [source.id, target.id, initialBackoffSeconds * 2 ** source.merge_retries]);
+  await events.write('audit', {
+    tenant_id: rights.tenant_id, space_id: source.space_id, type: 'requeue', subject_id: source.id,
+    principal_type: reviewer.type, principal_id: reviewer.id, channel: 'review',
+    fields: { object_type: 'draft', event: 'requeue', reason: 'conflict',
+      before: { state: source.state, decision: source.decision, run_id: attempt.run?.runId },
+      after: { state: 'pending', merge_retries: source.merge_retries + 1 } }
+  }, tx);
+  return 'requeued';
+}
+
 function publishAssessment(db: Database, principal: Principal, id: string, attempt: ReviewAttempt,
   signal: AbortSignal, assessment: Assessment | ReviewFailure) {
   const { run: review, budget } = attempt;
@@ -287,6 +357,13 @@ function publishAssessment(db: Database, principal: Principal, id: string, attem
         assessment = invalidAssessment(assessment);
       }
     }
+    const recovery = await recoverStaleMerge(tx, currentRights, current, attempt);
+    if (recovery === 'requeued') {
+      if (review) await review.finish(tx, deadlineFailure ? 'run_deadline' : 'conflict');
+      else budget?.checkCancellation();
+      return {};
+    }
+    if (recovery) assessment = rule('reject', recovery);
     const failure = 'error' in assessment ? assessment.error : null;
     let recordedFailure: ReviewError | undefined;
     let decision: Assessment | undefined;
@@ -339,7 +416,7 @@ function publishAssessment(db: Database, principal: Principal, id: string, attem
       await decideDraft(tx, currentRights, current, { ...decision, ...(review && { run_id: review.runId }) },
         await builtinPrincipal(tx, principal.tenant_id, 'reviewer'), 'review');
     }
-    if (review) await review.finish(tx, recordedFailure ?? failure);
+    if (review) await review.finish(tx, deadlineFailure ? 'run_deadline' : recordedFailure ?? failure);
     else {
       budget?.checkCancellation();
       if (!deadlineFailure) budget?.checkActive();
