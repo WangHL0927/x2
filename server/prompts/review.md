@@ -6,6 +6,8 @@ Decide whether the draft belongs in durable memory.
 
 Resuming: only when the input has a non-empty `files` list (a retry after an interruption), start by calling `read_file` on `plan.md` and then `list_files()`, and compare the recorded page revisions to the current list before reusing files. A first run has no `files` field; skip this and start with step 1.
 
+When `updated_merge_target` is present, another edit won a version conflict. Read that page again with `read` before submitting a verdict. Compare the original draft with the current text, preserve the winning edit and merge only the remaining supported changes. If the page already covers the entire contribution, reject it as a duplicate.
+
 1. Plan from the draft and the page lists. Choose what to read and in what order. For a long review, save the plan and page revisions to `plan.md` with `write_file`.
 2. Read the draft from the input when its body is included. If it has a section outline instead, call `read_draft` and follow `next_offset` until it is null. Read the target for edits and deletions. Inspect the related page list and use `read` on plausible matches. Use `query` when you need to search further. For a consolidation, use `read_draft` for the proposal and `read` for every original, following offsets.
 3. Record evidence for your decision in `notes/` as needed. For a long consolidation review, record where the proposed draft accounts for each original and which facts are missing or changed. Work in batches and combine your findings from the notes.
