@@ -1,44 +1,62 @@
 # 架构
 
-外部 agent 和 console 共用一个 X2 服务，正式记忆以 PostgreSQL 为准。
-服务接收草稿、提供检索和读取，并在同一进程内完成审核和日常维护。[设计动机](01-design-rationale.md)
+X2 用一个服务进程处理客户端请求、审核草稿和维护记忆。外部 agent 通过 MCP 访问它，浏览器里的 console 通过 HTTP API 访问它。两边读到的正式记忆都来自 PostgreSQL。
 
 ## 组成
 
-- **Claude Code / Codex** 用 Bearer key 请求 `/mcp`，本机 hook 提示检查会话。[客户端接入](../clients/README.md)
-- **浏览器** 加载 console 静态文件，用会话 cookie 请求 `/v1`。
-- **nginx** 在单机部署中提供 HTTPS 和静态文件，将 `/mcp` 与 `/v1` 转发到 X2 server。[部署](../deploy/README.md)
-- **X2 server** 连接 PostgreSQL（含 TimescaleDB、pgvector）和配置的 OpenAI 兼容模型端点。审核员、整理员和对话助手在服务端运行，向量模型单独配置。
+```mermaid
+flowchart LR
+    agent["外部 agent"] -->|/mcp| server["X2 server"]
+    console["浏览器中的 console"] -->|/v1| server
+    server --> db[("PostgreSQL")]
+    server --> models["审核、整理和对话模型"]
+    server --> embedding["向量模型"]
+```
 
-[存储](decisions/01-storage-and-memory-model.md) · [内置 agent](decisions/07-builtin-agents.md) · [模型供应商](decisions/08-model-providers.md)
+PostgreSQL 保存记忆正文、权限和版本。TimescaleDB 管理按时间记录的日志和指标，pgvector 用于语义检索。
+
+[Linux 单机部署](../deploy/README.md)中，nginx 提供 HTTPS 和 console 静态文件，把两个入口转发给 server。[Docker Compose](../deploy/docker/README.md) 默认只在本机提供 HTTP 入口。
+
+[本机 hook](../clients/README.md) 在合适的时机提醒 agent 检查会话，提交仍由 agent 发起。服务端的[审核员、整理员和对话助手](decisions/07-builtin-agents.md)各自使用配置的模型，检索和索引另用向量模型。模型端点采用 OpenAI 兼容接口，配置见[模型供应商](decisions/08-model-providers.md)。
 
 ## 写入流程
 
-agent 在当前会话里总结内容并附上必要的来源信息，普通提交通过校验后只返回草稿回执。
-后台审核先检查权限、目标和版本，再结合提交者可读的相关页判断是否收录及如何处理。
-console 用户可以按权限人工裁决。
-[入库与审核](decisions/03-intake-and-review.md) · [草稿 API](03-api.md#草稿提交与审核)
+假设一次讨论确认了项目的测试只能连接本机测试库。这条约定从提交到可查，依次经过三个阶段。
+
+1. **登记草稿。** 当前会话的 agent 写下约定和依据。服务端校验普通提交，返回草稿编号，agent 可以继续工作。
+2. **审核内容。** 后台核对权限、目标页和版本，在提交者有权读取的记忆中找相关页。审核员据此判断是新增、补充已有记忆，还是驳回。具备权限的用户也能在 console 人工裁决。
+3. **发布记忆。** 发布时再次核对权限和版本，结果写入 PostgreSQL。向量索引随后在后台更新，因此刚发布的页可能已能按标题找到，语义检索还没跟上。
+
+[存储与版本](decisions/01-storage-and-memory-model.md) · [审核决策](decisions/03-intake-and-review.md) · [草稿 API](03-api.md#草稿提交与审核)
 
 ## 读取流程
 
-查询在可读空间内匹配标题和标签，并结合正文的向量匹配排序。提交号等标识符还会在当前正文里精确查找。向量服务不可用时，仍可用关键词查找。
-搜索返回片段，可单列置顶页，这些页记录某个主题下已确定的关键决定、偏好或约定。
-按页 ID 读取正文，已并入其他页的旧页仍可按原 ID 读取。
-[检索](decisions/04-retrieval.md) · [查询与读取 API](03-api.md#记忆查询与读取)
+新会话询问测试该连哪个库时，agent 先用 `query` 查找，再用 `read` 核对原文。
 
-## 公告牌
+检索只在可读空间内进行。关键词匹配标题和标签，语义检索比较正文片段，两路结果合并排序。提交号等标识符还可以在当前正文中精确查找。向量服务不可用时仍能用关键词查询。
 
-公告牌按空间共享有到期时间的短状态。Agent 通过 MCP 读写，console 通过 HTTP 管理，配置了服务地址的全局 hook 在交互提示词提交时通过 HTTP delta 拉取并注入。[公告牌](decisions/11-board.md)
+搜索结果给出片段。重要约定可以单独列在置顶结果里。agent 按页 ID 打开正文，确认约定的适用条件。即使旧页已并入另一页，仍可按原 ID 读取旧页。
 
-## 后台任务
-
-除审核外，服务还在后台更新向量索引、处理整理任务并维护指标。
-合并或修正正文时，整理员生成草稿交审核，刷新标签可直接写回。
-用户可以在 console 查看任务、模型用量和运行日志。
-[整理与维护](decisions/06-upkeep-tasks.md) · [运行观测](decisions/09-infra-and-observability.md)
+[检索与索引](decisions/04-retrieval.md) · [查询与读取 API](03-api.md#记忆查询与读取)
 
 ## 身份与权限
 
-用户通过浏览器会话登录，用户和外部 agent 也可以使用各自的 API key。租户隔离数据，空间决定记忆的读写权限。
-用户可以管理自己负责的外部 agent 及其空间授权。内置 agent 使用当前用户或整理用户的权限。
-[空间与权限](decisions/02-spaces-and-access.md) · [鉴权 API](03-api.md#鉴权)
+浏览器用会话 cookie 登录，外部 agent 用 Bearer key 连接 MCP。用户和外部 agent 也能用各自的 API key 调用 HTTP 接口。
+
+审核员按草稿提交者的权限查找相关记忆，对话助手按当前用户的权限读取。整理任务由谁发起，就使用谁的权限。自动整理使用租户指定的整理用户。
+
+租户隔离数据，空间决定谁能读写，项目帮助检索。两个 agent 即使使用相同的项目名，也得对同一空间有读取权限才能共享其中的记忆。用户可以管理自己负责的外部 agent 并授予空间权限。
+
+[空间与项目](decisions/02-spaces-and-access.md) · [鉴权 API](03-api.md#鉴权)
+
+## 后台任务
+
+server 会更新索引、执行整理任务并维护指标。整理员合并或修正正文时也要提交草稿，经审核后发布。刷新标签可以直接写回。运行情况、模型用量和日志都能在 console 查看。
+
+[整理与维护](decisions/06-upkeep-tasks.md) · [运行观测](decisions/09-infra-and-observability.md)
+
+## 公告牌
+
+部署进度、剩余额度等状态很快会过期。X2 用[公告牌](decisions/11-board.md)在空间内共享这些短期信息。卡片直接生效，到期后不再显示，也不参加记忆检索。
+
+agent 通过 MCP 读写卡片，console 通过 HTTP 管理。启用公告的全局 hook 在提交交互消息时通过 HTTP 拉取变化，把当前状态带进会话。

@@ -1,20 +1,24 @@
-# 部署
+<a id="部署"></a>
 
-容器方式见 [Docker Compose 部署](docker/README.md)。
+# Linux 单机部署
 
-在单台 Linux 主机部署、升级和恢复 X2。systemd 运行 server，nginx 提供 console 并代理 API，数据库可自装或使用符合预检要求的内网托管库。
+在一台 Linux 主机上用 systemd 运行 X2，用 nginx 提供 HTTPS 和 console，再连接自装的 PostgreSQL 或内网托管库。希望由 Compose 一起运行数据库、server 和网页入口时，见 [Docker Compose 部署](docker/README.md)。
+
+- 首次部署从[准备](#准备)开始，装好后按[检查](#检查)登录、配置模型并接入 Agent。
+- 日常排查、重置密码和换 key 见[运行中](#运行中)。
+- 更新版本见[升级](#升级)，迁移或找回数据见[备份与恢复](#备份与恢复)。
 
 ## 准备
 
-- 主机安装 Node 26、nginx（[模板](x2.nginx.conf)中的 `http2 on` 需要 1.25.1 或更新版本）、certbot、OpenSSL、flock、Git 和 PostgreSQL 客户端工具。部署命令在主机上以可执行 `sudo` 的身份运行，另有说明的除外。
-- 域名指向主机。需要从开发机同步产物时，两端安装 rsync。
-- 准备 OpenAI 兼容模型服务的接口地址和供应商 key。配置与数据外发范围见[模型配置](#模型配置)。
+- 安装 Node 26、nginx、certbot、OpenSSL、flock、Git 和 PostgreSQL 客户端工具。[nginx 模板](x2.nginx.conf)中的 `http2 on` 需要 nginx 1.25.1 或更新版本。主机上的命令需要可执行 `sudo` 的账号。
+- 准备指向主机的域名。若通过开发机投放代码，两端都要安装 rsync。
+- 准备 OpenAI 兼容模型服务的接口地址和 key。[模型配置](#模型配置)列出了模型需支持的功能及会发送给模型的数据。
 
 ### 数据库预检
 
-准备 PostgreSQL 18 专用空库和迁移角色。托管库先确认支持所需扩展，并限制内网来源。用有权限的角色把 [TimescaleDB](https://www.tigerdata.com/docs/get-started/choose-your-path/install-timescaledb) 和 [pgvector](https://github.com/pgvector/pgvector#installation) 装到目标库的 `public`。
+准备一个 PostgreSQL 18 专用空库，以及运行迁移和 X2 的数据库角色。使用托管库时，先确认可安装所需扩展，并把访问限制在内网。由有权限的角色把 [TimescaleDB](https://www.tigerdata.com/docs/get-started/choose-your-path/install-timescaledb) 和 [pgvector](https://github.com/pgvector/pgvector#installation) 装到目标库的 `public`。
 
-用实际迁移角色连接 `DATABASE_URL` 所指的库，在 `psql` 中检查库名、角色、版本及 `public` 权限。
+以迁移角色连接将填入 `DATABASE_URL` 的数据库，在 `psql` 中运行以下查询。
 
 ```sql
 select current_database(), current_user, current_schema(), current_setting('server_version'),
@@ -27,21 +31,9 @@ show timescaledb.license;
 
 确认 PostgreSQL 为 18，当前 schema 为 `public`，两项权限为真，两个扩展均在 `public`，TimescaleDB 版本为 `2.24.0`、许可为 `apache`。
 
-### 模型配置
-
-登录后，在「设置 › 模型供应商」点「新建供应商」并配置「向量模型」（接受 `dimensions: 1024`，返回 1024 维）。在「Agent › 内置 › 审核员」的「配置」中选支持工具调用的模型。整理员和「哈基基」在启用相应功能时配置，后者还需要流式输出。
-
-| 密钥 | 用途 |
-|---|---|
-| 供应商 API key | X2 调用所配模型端点 |
-| `X2_SECRET_KEY` | 服务端加密保存供应商 key，随数据库备份保管 |
-| 外部 Agent key | 宿主用 `X2_API_KEY` 配置 X2 MCP |
-
-向量服务接收非空查询、草稿检索用的标题和正文摘录，以及索引用的正式页标题、小节路径和正文片段。审核模型可接收草稿、证据摘录及审核读取的记忆。整理和对话模型也可接收相应输入及查到的记忆。
-
 ## 安装
 
-主机上从任意目录执行。先创建服务账号并核对 Node 26，确认 `sudo -u x2` 的 Node/npm 可用。若 [systemd 单元](x2.service)的 `/usr/bin/node` 与实际路径不同，记录 Node 26 的绝对路径，启动前更新已安装单元的 `ExecStart`。
+在主机上创建服务账号，确认 `x2` 能使用 Node 26 和 npm。若 `/usr/bin/node` 缺失或指向其他版本，记下 Node 26 的绝对路径，启动前用它更新 [systemd 单元](x2.service)的 `ExecStart`。
 
 ```sh
 sudo useradd --system --home /opt/x2 --shell /usr/sbin/nologin x2
@@ -50,7 +42,7 @@ sudo -u x2 npm -v
 sudo -u x2 /usr/bin/node -v
 ```
 
-版本和路径正确后安装 server。依赖含原生模块，须在目标平台安装。
+将代码检出到 `/opt/x2`，在主机上安装 server 的依赖，其中包含原生模块。
 
 ```sh
 (
@@ -82,7 +74,7 @@ cd console &&
 
 ## 初始化
 
-在服务器上从任意目录执行。以 `x2` 加载 `root:x2`、`0640` 的环境文件后运行迁移和 CLI。替换示例用户名 `alice`，从标准输入提供至少 12 个字符的密码。
+在服务器上以 `x2` 加载 `/etc/x2/x2.env`（属主 `root:x2`，权限 `0640`），运行迁移并创建 console 用户。替换示例用户名 `alice`。出现 `Password:` 后输入密码并回车，至少 12 个字符，最多 72 个 UTF-8 字节。
 
 ```sh
 cd /opt/x2/server &&
@@ -97,7 +89,7 @@ cd /opt/x2/server &&
 
 ## 启动
 
-在 `/etc/nginx/conf.d/x2.conf` 保存以下最小 HTTP 站点并替换域名，用于首次申请证书：
+首次申请证书时，在 `/etc/nginx/conf.d/x2.conf` 保存下面的临时 HTTP 站点，并把示例域名换成实际域名。
 
 ```nginx
 server {
@@ -109,7 +101,7 @@ server {
 
 在服务器任意目录用 `sudo install -m 0644 /opt/x2/deploy/x2.service /etc/systemd/system/x2.service` 安装单元。需要自定义 Node 路径时，编辑已安装的单元。
 
-替换 `domain` 的赋值，再启动服务和申请证书。证书路径与站点域名一起替换。
+把 `domain` 改成同一个域名。申请证书后，命令会用正式 HTTPS 站点替换临时配置，并在通过 `nginx -t` 后重新加载。
 
 ```sh
 (
@@ -131,13 +123,28 @@ server {
 
 ## 检查
 
-- `systemctl status x2` 显示 active，`journalctl -u x2` 中有 `Server listening`。
-- 打开部署域名的 HTTPS 首页，确认能登录 console 并打开记忆库。
-- 完成[模型配置](#模型配置)，从首页[接入 Agent](../README.md#接入-agent)签发身份和 key，并按[验收步骤](../README.md#验证)检查读回。
+用 `systemctl status x2` 确认服务为 active，在 `journalctl -u x2` 中查找 `Server listening`。打开部署域名的 HTTPS 首页，确认可以登录 console 并打开记忆库。
+
+首次部署继续按根 README [配置模型](../README.md#配置模型)、[接入 Agent](../README.md#接入-agent)并[验证](../README.md#验证)。MCP 服务基址为 console 的 HTTPS 地址。
+
+## 模型配置
+
+首次配置按[根 README 的步骤](../README.md#配置模型)添加供应商，保存向量模型和审核员。两者可以使用同一个供应商。整理员和「哈基基」按需配置。
+
+| 配置项 | 要求和用途 |
+|---|---|
+| 供应商 | 填写 OpenAI 兼容的 API 地址和供应商 API key。X2 用这把 key 调用模型。 |
+| 向量模型 | 在「设置 › 模型供应商 › 向量模型」选择供应商，填写模型 ID 和超时（毫秒）。接口须接受 `dimensions: 1024` 并返回 1024 维向量。「相似度下限」可留空，设置后只返回达到下限的语义匹配。 |
+| 审核员与整理员 | 在「Agent › 内置」打开对应 Agent 的「配置」，选择支持工具调用的模型。填写该供应商的模型 ID，按需调整请求超时和最大输出。 |
+| 哈基基 | 使用支持工具调用和流式输出的模型。在对应内置 Agent 的「配置」中保存。 |
+
+向量端点会收到非空查询、草稿检索用的标题和正文摘录，以及构建索引时的正式页标题、小节路径和正文片段。审核模型可收到草稿、证据摘录和审核时读取的记忆。整理和对话也会将任务或对话输入及查到的记忆发给各自配置的模型端点。
+
+`X2_SECRET_KEY` 是服务端加密保存供应商 key 的主密钥，使用 32 字节随机值的 Base64 表示。备份数据库时一并保管，否则恢复后将无法解密已存的供应商 key。外部 Agent 用独立签发的访问密钥连接 X2 MCP。Claude Code 和 Codex 从 `X2_API_KEY` 读取密钥，其他客户端见[配置 MCP](../clients/AGENT_SETUP.md#1-配置-mcp)。
 
 ## 运行中
 
-console 顶部「通知中心」的「去处理」打开对应页面：
+console 顶部「通知中心」的「去处理」会打开可以排查或修复问题的页面。
 
 | 现象 | 入口和动作 |
 |---|---|
@@ -150,14 +157,17 @@ console 顶部「通知中心」的「去处理」打开对应页面：
 | 页面待复核（`pages_needs_review`） | 「记忆 › 记忆库」的「待复核」筛选。 |
 | 数据库占用 | 「观测 › 后台任务 › 数据库」。 |
 
-- 重置 console 密码：按[初始化](#初始化)执行用户命令，在 `--name alice` 后加 `--reset`，撤销该用户现有会话。
-- 换 key：在「Agent › 外部 › 管理 › 访问密钥」签发新 key，更新宿主启动环境并验证连接，再「吊销密钥」。停用整个身份用管理面板的「停用」，该 Agent 的全部 key 随即失效。
+**重置 console 密码**。按[初始化](#初始化)的方式加载环境并执行 `user:create`，在 `--name alice` 后加 `--reset`。重置会撤销该用户现有会话。
+
+**更换 Agent key**。在「Agent › 外部 › 管理 › 访问密钥」签发新 key，按[客户端配置](../clients/AGENT_SETUP.md#1-配置-mcp)更新凭据。确认新 key 可以连接后，再吊销旧 key。
+
+停用 Agent 期间，它的全部 key 都无法认证。重新启用后，未吊销的 key 恢复可用。要永久撤销某把 key，请单独吊销。
 
 ## 升级
 
-先读目标版本的 [CHANGELOG](../CHANGELOG.md)，记下 `/opt/x2/REVISION`，按所用方式保留回退材料。用 `sudo systemctl stop x2` 停服，并[备份库及主密钥](#备份与恢复)。
+先读目标版本的 [CHANGELOG](../CHANGELOG.md)，记下 `/opt/x2/REVISION` 并留好[回退](#回退)所需的文件。用 `sudo systemctl stop x2` 停服，再[备份数据库及主密钥](#备份与恢复)。
 
-Git 检出方式在服务器运行以下命令。先确认工作树干净、位于升级分支，并可从旧提交重建 console。
+通常在服务器上用 `git pull` 升级。确认工作树干净、位于升级分支，且可从旧提交重建 console 后执行以下命令。服务器无法访问 GitHub 或不便构建 console 时，改用[开发机投放](#备选从开发机投放)。
 
 ```sh
 (
@@ -170,7 +180,7 @@ Git 检出方式在服务器运行以下命令。先确认工作树干净、位�
 )
 ```
 
-Git 更新或开发机投放后，从服务器任意目录执行。依赖已安装且未变时可略过 `npm ci`。按[检查](#检查)核对 console 和宿主 MCP `query`，Git 检出方式再用[安装](#安装)里的两行版本记录命令更新 `REVISION`。
+更新代码后，在服务器上安装 server 依赖、运行迁移并启动。依赖已安装且未变时可略过 `npm ci`。
 
 ```sh
 cd /opt/x2/server &&
@@ -182,6 +192,8 @@ cd /opt/x2/server &&
   ' &&
   sudo systemctl start x2
 ```
+
+按[检查](#检查)核对 console，确认宿主可以调用 MCP `query`。从 Git 更新时，再用[安装](#安装)中读取提交和写文件的两行命令更新 `REVISION`。
 
 服务端升级后，按[客户端升级](../clients/README.md#升级)更新各台机器的 hook。
 
@@ -204,7 +216,7 @@ cd /opt/x2/server &&
 )
 ```
 
-主机停服备份后，在开发机替换 `export_dir` 为上一步打印的路径，设置 SSH 地址 `host`。`--delete` 会移除服务器端的 `.git`，该目录随后使用投放升级。
+主机停服且完成备份后，在开发机把 `export_dir` 改为上一步打印的路径，再填写 SSH 地址 `host`。先核对目标目录确为 X2 的 `/opt/x2/`。`--delete` 会移除目标目录中源端没有的文件，包括 `.git`。此后该目录继续使用投放升级。
 
 ```sh
 export_dir=/tmp/x2-export.ABC123
@@ -221,7 +233,7 @@ test -s "$export_dir/REVISION" &&
 
 ### 回退
 
-停服，核对迁移是否已提交及旧版本与当前库是否兼容。迁移失败会回滚该次事务。已提交且与旧版本不兼容时，将升级前备份[恢复到新库](#备份与恢复)，备份后的写入不会进入恢复库。
+停服后先看迁移是否成功。迁移失败会回滚该次事务。旧版本与当前库兼容时可沿用当前库，否则将升级前备份[恢复到新库](#恢复到新库)。保留当前库和连接配置，备份后的写入仍在当前库中。
 
 | 部署方式 | 恢复材料和动作 |
 |---|---|
@@ -232,27 +244,28 @@ test -s "$export_dir/REVISION" &&
 
 ## 备份与恢复
 
-自装库定期备份。托管库按所支持的备份方式配置保留期。升级或迁移停服后另存逻辑备份及匹配的 `X2_SECRET_KEY`，存放于私有位置。
+为自装库安排定期备份，或在托管库配置备份与保留期。升级或迁移前，停服后另存逻辑备份及匹配的 `X2_SECRET_KEY`，放在同一处私有存储中。
 
-在受控的备份目录运行，替换为尚未使用的文件名。备份角色须能读取整库，失败的导出不作为备份使用。
+在私有目录中运行，把 `dump_file` 改成尚未使用的文件名。备份角色必须能读取整库。导出成功且 `pg_restore -l` 能列出内容后，才可使用该备份。
 
 ```sh
 (
-  set -C
+  set -eC
   umask 077
   dump_file=x2-backup.dump
   sudo -u x2 sh -ec '
     set -a; . /etc/x2/x2.env; set +a
     exec pg_dump -Fc "$DATABASE_URL"
   ' >"$dump_file"
+  pg_restore -l "$dump_file"
 )
 ```
 
 ### 恢复到新库
 
-停止 X2。准备空的新库及与备份匹配的扩展和主密钥。核对备份所需的对象角色，以及导入角色和应用角色在新库中的权限。
+停止 X2，保管现有环境配置，以便切回原库。在空的新库中准备与备份匹配的扩展，核对备份中的对象所属角色在目标库中存在，并确认导入角色和应用角色具备所需权限。
 
-为下列命令设置 `TARGET_DATABASE_URL`（以有权执行恢复的角色连接新库），替换 `dump_file`。先核对目标库名和角色。导入出错即停止，排查后重建空目标库再执行，服务连接串保持原值。
+为下列命令设置 `TARGET_DATABASE_URL`（以有权执行恢复的角色连接新库），替换 `dump_file`。先核对目标实例、库名和角色。导入出错时先排查，再用另一个空目标库重试。
 
 ```sh
 (
@@ -268,4 +281,4 @@ test -s "$export_dir/REVISION" &&
 )
 ```
 
-用应用角色连新库验证数据和权限。将 `/etc/x2/x2.env` 的 `DATABASE_URL` 改为该连接地址，恢复匹配的 `X2_SECRET_KEY` 后启动。按[检查](#检查)核对服务，读回恢复的数据并在「设置 › 模型供应商」测试连接。
+用应用角色连接新库，验证数据和权限后再修改 `/etc/x2/x2.env`。把 `DATABASE_URL` 指向新库，恢复与备份匹配的 `X2_SECRET_KEY` 后启动。按[检查](#检查)核对服务，读回恢复的数据并在「设置 › 模型供应商」测试连接。需要切回时，停服后恢复原来的连接配置和主密钥，并启动与原库兼容的版本。

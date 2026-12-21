@@ -1,69 +1,84 @@
 # X2
 
-X2 是自部署的共享记忆服务，让 Claude Code、Codex、Cursor（Grok Build）和 Grok 等 agent 跨会话检索和读回记忆。
+X2 是一个自部署的 agent 共享记忆服务。
 
-[本机试用](#本机试用) · [Docker 部署](deploy/docker/README.md) · [Linux 单机部署](deploy/README.md) · [接入 agent](#接入-agent) · [脚本与自写客户端](docs/03-api.md#调用示例)
+今天在 Claude Code 里确认的项目约定，明天换台电脑用 Codex 继续工作时，依然可以查到。
 
-- **在会话里总结。** 草稿由当前会话的 agent 当场提炼：它有完整上下文，分得清确认的决定和试过就放弃的方案，总结更准；复用会话已有的上下文和缓存，不必把对话再发给另一个模型，省 token。[自动检查](clients/README.md#自动检查)
-- **对照记忆库审核。** 审核员把草稿和库里的相关页比对，重复的不收，可补充的并入已有页，矛盾或依据不足的驳回，记忆库保持精准。[入库与审核](docs/decisions/03-intake-and-review.md)
+例如，项目的测试只能连接本机测试库。把这条约定和原因记进 X2，其他有权访问这条记忆的 agent 就能在跑测试前查清楚该连哪个库。
+
+一条约定从对话变成记忆，要经过两步。
+
+- **在会话里总结。** 参与讨论的 agent 知道哪些方案只是试过，哪个决定最终得到了确认。它用已有的上下文写出草稿，附上依据，省去了把整段对话再交给另一个模型处理的开销。
+- **入库前对照已有记忆。** X2 的审核员会查找相关记忆。已有的内容不重复收录，有补充的可以并入原页，互相矛盾或依据不足的草稿会被驳回。
+
+[为什么这样设计](docs/01-design-rationale.md) · [文档索引](docs/README.md) · [API 示例](docs/03-api.md#调用示例)
 
 ## 本机试用
 
-用 Docker Compose 启动 X2。按[启动步骤](deploy/docker/README.md#2-启动)生成配置、启动服务并创建用户，再打开 `http://127.0.0.1:8080` 登录。Docker 方式的默认 MCP 服务基址也是 `http://127.0.0.1:8080`。
+试用只需要一个 agent。目标是在一次会话里记下约定，换个会话还能查回来。
 
-## 开发模式
+准备好 Docker 和兼容 OpenAI API 的模型服务，按 [Docker Compose 指南](deploy/docker/README.md#1-准备)完成前两步。创建用户后，打开 <http://127.0.0.1:8080> 登录管理界面（console）。这个地址也是本机默认的 MCP 服务基址。
 
-准备 Node 26、OpenSSL、psql、OpenAI 兼容的模型服务和[通过预检的空开发库](deploy/README.md#数据库预检)。开发库单独创建，[测试库命令](server/README.md#测试)仅作同镜像参考。
+[已配置模型，直接接入 agent](#接入-agent) · [在 Linux 上用 systemd 和 nginx 部署](deploy/README.md)
 
-```sh
-# server（仓库根目录）
-cd server && npm ci
-cp .env.example .env                          # 填写开发库的 DATABASE_URL
-sed -i.bak "s|^X2_SECRET_KEY=$|X2_SECRET_KEY=$(openssl rand -base64 32)|" .env && rm .env.bak
-npm run migrate
-npm run user:create -- --name alice           # 从标准输入读密码，至少 12 个字符
-npm start
+### 配置模型
 
-# console（另开终端，仓库根目录）
-cd console && npm ci && npm run dev
-```
+1. 在「设置 › 模型供应商」新建供应商，配置向量模型。X2 用它查找语义相近的记忆，模型需要接受 `dimensions: 1024` 并返回 1024 维向量。
+2. 打开「Agent › 内置 › 审核员 › 配置」，选一个支持工具调用的模型。审核员用它比对草稿和已有记忆。
 
-打开开发终端显示的地址，登录 console 并[配置首次所需的模型](deploy/README.md#模型配置)。开发模式的默认 MCP 服务基址为 `http://127.0.0.1:18787`。
+第一次试用可以先跳过整理员和对话助手。查询、草稿和相关记忆可能会发往配置的模型服务，详见[模型配置与数据范围](deploy/README.md#模型配置)。
 
-## 接入 agent
+### 接入 agent
 
-| 宿主 | 支持方式 |
-|---|---|
-| Claude Code、Codex | MCP + hook。按轮数、关键词和上下文增长安排检查，配置全局 URL 时逐轮拉取公告。 |
-| Cursor 桌面端 Agents Window | MCP + hook。逐轮拉取公告，按轮数和关键词安排检查，无上下文增长触发。注入依赖实测字段 `beforeSubmitPrompt.additional_context`（Cursor 3.33.23）。`cursor-agent -p` 不触发此流程。 |
-| Grok Bot、grok.com、Cursor 云端 agent | 仅 MCP。账号级连接器在三个入口共用一个 Agent 身份，X2 无法区分入口。 |
+每个独立接入的客户端用自己的身份和密钥。要让多个 agent 共享记忆，把它们授权到同一个个人空间。
 
-本机和服务器共用 console 签发路径，每个独立配置的宿主或账号级连接器各用一个 Agent 身份和一把 key。
+1. 在「Agent › 外部」点「新建 Agent」，填写名称并保存。已有身份可直接点「管理」。
+2. 在「空间授权」里选择「个人 · 用户名」，选「读写」并点「添加授权」。将这个空间设为「默认写入空间」。
+3. 在「访问密钥」点「创建密钥」。密钥只显示一次，保存在本机，按[客户端说明](clients/AGENT_SETUP.md#1-配置-mcp)提供给宿主，勿粘贴到对话中。
 
-1. 「Agent › 外部 › 新建 Agent」，输入名称并保存，自动进入管理抽屉。已有 Agent 可点该行的「管理」。
-2. 「空间授权」选登录用户的「个人 · 用户名」空间，选「读写」并点「添加授权」，再将该空间选为「默认写入空间」。
-3. 「访问密钥 › 创建密钥」，填写名称并保存只显示一次的 key，按所选宿主配置凭据。[配置 MCP](clients/AGENT_SETUP.md#1-配置-mcp)
-
-[CLI 备选](server/README.md#命令) · [生产环境加载方式](deploy/README.md#初始化)
-
-把下面的委托句发给选定的宿主，替换服务基址、宿主及 hook 范围。服务部署在固定修订时，使用该修订的手册，Linux 部署的版本见 `/opt/x2/REVISION`。
+接下来可以让 agent 完成配置。以本机的 Codex 为例，发给它下面这段话。使用其他客户端或远程服务时，替换相应的地址、客户端和 hook 范围。
 
 ```text
-按 https://github.com/WangHL0927/x2 的 clients/AGENT_SETUP.md 接入 X2。
-服务基址 https://x2.example.com，宿主 Codex，hook 范围全局。
+请按 https://github.com/WangHL0927/x2/blob/main/clients/AGENT_SETUP.md 接入 X2。
+服务基址 http://127.0.0.1:8080，宿主 Codex，hook 范围全局。
 ```
+
+使用另一台电脑或云端连接器时，把本机地址换成[可从外部访问的 HTTPS 地址](deploy/docker/README.md#3-对外提供服务)。
+
+<details>
+<summary>其他客户端、手动配置和固定版本</summary>
+
+Claude Code 和 Codex 可把 hook 装在全局或单个项目，Cursor 桌面端只支持全局。Grok Bot、grok.com 和 Cursor 云端 agent 共用一个账号级连接器，只配 MCP。
+
+如果服务固定在某次提交，请把链接中的 `main` 换成该提交号，安装器也用同一版本。按 Linux 部署指南安装的服务可查看 `/opt/x2/REVISION`。
+
+[手动接入客户端](clients/README.md) · [用命令行创建身份并签发密钥](server/README.md#命令)
+
+</details>
 
 ### 验证
 
-首次验收以新会话能用 `query` 找到并用 `read` 读回已发布的记忆为准。[连接、草稿和读回的验证步骤](clients/AGENT_SETUP.md#3-验证)
+选一条真实、以后还会用到的约定，请 agent 记到 X2。不要用虚构的规则填充记忆库。
+
+打开「记忆 › 草稿」查看审核结果。如果状态是「待人工」，在草稿详情里完成审核。
+
+**等记忆发布后**，另开一个会话，只问问题，不把答案写进提问里。例如，若开头的测试约定确实适用，就问「这个项目跑测试能连哪个库？」
+
+让 agent 用 `query` 找到相关记忆，再用 `read` 打开正文。能从正文核对原约定，就完成了第一次跨会话读回。第二个 agent 接入同一空间后，也可以用它再试一次。
+
+[没有找到记忆？](clients/AGENT_SETUP.md#3-验证) · [什么时候会自动检查？](clients/README.md#自动检查)
+
+## 开发模式
+
+要修改源码，可以[在本机启动 server 和 console](server/README.md#本机开发)。开发模式的 MCP 服务基址默认为 `http://127.0.0.1:18787`，console 地址以开发终端显示为准。
 
 ## 文档
 
-[文档索引](docs/README.md)：API、客户端接入、部署、架构与设计决策。
+[文档索引](docs/README.md)按使用、运维和开发任务列出入口。了解一次提交如何变成可检索的记忆，见[架构](docs/02-architecture.md)。
 
 ## 参与开发
 
-外部贡献先开 issue 讨论范围并商定测试清单，见[仓库硬约束](AGENTS.md#硬约束)。变更见 [CHANGELOG.md](CHANGELOG.md)。
+外部贡献请先开 issue 讨论范围并商定测试清单。提交前查看[仓库约定](AGENTS.md#硬约束)。版本变化见 [CHANGELOG](CHANGELOG.md)。
 
 ## 许可证
 
