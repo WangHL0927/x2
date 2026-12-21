@@ -16,7 +16,7 @@ MCP 让 agent 能查记忆、提交草稿。装上本机 hook 后，日常对话
 
 ## 安装
 
-安装器需要 macOS 或 Linux 和 Node 26。从仓库根目录运行，选择下面**一条**命令预演。项目安装请替换为实际的项目绝对路径。
+以下步骤只安装 hook。安装器需要 macOS 或 Linux 和 Node 26。先选好范围，再从仓库根目录运行下面的一条命令预演。Claude Code 和 Codex 都支持 `--global` 和 `--project <项目绝对路径>`。
 
 ```sh
 node clients/install.mjs --project /path/to/project --host claude --dry-run
@@ -44,7 +44,9 @@ node clients/install.mjs --global --host cursor --dry-run
 
 ## 自动检查
 
-一次检查分两轮完成。当前轮出现决定或纠正等信号，hook 会安排检查。等到下一条消息，agent 才收到提醒。如果会话就此结束，这次提醒就不会发出。需要当场记下时，可以直接请 agent 向 X2 提交。
+需要当场记下时，可以直接请 agent 向 X2 提交。hook 如果检测到这一轮已经提交，就不会再为同一轮安排提醒。
+
+如果这一轮没有提交，遇到「定了」「记住」等关键词或达到下表中的阈值时，hook 会安排一次检查。agent 会在下一条消息到来时收到提醒。如果会话就此结束，这次提醒就不会发出。
 
 | 触发条件 | 默认值 | 调整方式 |
 |---|---|---|

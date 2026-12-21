@@ -1,6 +1,6 @@
 # 给 agent 的接入步骤
 
-按[根 README 的接入指令](../README.md#接入-agent)配置用户指定的客户端。先验证连接，再确认一条已发布的记忆能在新会话中读回。安装了 hook 的客户端还要单独验证自动提交。
+按[根 README 的接入指令](../README.md#接入-agent)配置用户指定的客户端。先验证连接，再确认一条已发布的记忆能在新会话中读回。只接 MCP 时，完成第 1 步后直接进入[第 3 步](#3-验证)。用户要求安装 hook 时，再执行第 2 步并验证自动检查。
 
 ## 0. 准备
 
@@ -8,7 +8,7 @@
 
 每个独立配置的客户端或账号级连接器使用[单独签发的 Agent key](../README.md#接入-agent)。请用户在本机提供凭据，勿要求用户把 key 发到对话里，也不要回显。
 
-需要安装 hook 时，准备 macOS 或 Linux、Node 26 和 Git，在本机克隆仓库。确认全局安装还是项目安装，后者需要项目绝对路径。固定部署版本要使用同一修订的手册和安装器。按 Linux 部署指南安装的服务可查看 `/opt/x2/REVISION`。
+如果服务固定在某次提交，手册和安装器都使用该版本。按 Linux 部署指南安装的服务可查看 `/opt/x2/REVISION`。
 
 ## 1. 配置 MCP
 
@@ -60,7 +60,9 @@ Grok Bot 使用「添加自定义连接器」，填入 `https://x2.example.com/m
 
 ## 2. 安装 hook
 
-先从仓库根目录预演，按所选客户端和范围运行一条命令。Claude Code 和 Codex 可互换示例中的全局与项目范围，Cursor 只支持全局。
+仅在用户要求安装 hook 时执行。安装器需要 macOS 或 Linux、Node 26 和 Git。先克隆仓库，进入仓库根目录。
+
+从下面选择一条命令预演。Claude Code 和 Codex 都能用 `--global` 或 `--project <项目绝对路径>`，Cursor 只支持 `--global`。
 
 ```sh
 node clients/install.mjs --global --host claude --dry-run
@@ -80,16 +82,16 @@ node clients/install.mjs --global --host cursor --dry-run
 
 ### 连接
 
-如果刚设置了 `X2_API_KEY`，请用户从带有该变量的环境重新启动客户端。两种客户端在同一台机器上运行时，各自的进程应拿到各自的 key。
+如果刚设置了 `X2_API_KEY`，请用户从带有该变量的环境重新启动客户端。同一台机器上的 Claude Code 和 Codex 应分别使用各自的密钥。
 
 在新会话调用空 `query`。返回 `browse: true` 即已连通，结果可以为空。找不到工具时检查 MCP 配置并重启宿主。遇到 `401` 或鉴权失败时，检查凭据来源、密钥和 Agent 状态。
 
 ### 提交
 
-使用真实、可复用且不含秘密的约定。比如项目确有此限制时，可以让用户说明「定了，以后这个项目的测试只连本机测试库」。项目名只填 X2 已登记的名称，未确定时省略 `projects`。收到 `unknown_project` 时到「设置 › 项目」核对。
+选用用户已经确认、值得复用且不含秘密的约定。不要为了测试编造规则。只有项目名已在 X2 登记时才填写 `projects`，否则省略。收到 `unknown_project` 时到「设置 › 项目」核对名称。
 
 - **只用 MCP** 时，按 `intake_standard` 的要求调用 `submit`，记录回执中的 `draft_id`。
-- **验证 hook** 时，在同一交互会话中观察约定是否触发 `pendingCheck`。再发一条普通消息，确认标记已清除、提醒已注入。内容符合入库标准时，再检查这一轮的 `submit` 回执。首轮已主动提交只能证明提交路径可用，另有合适约定时再观察自动检查。
+- **验证 hook** 时，观察用户用「定了」或「记住」等关键词确认约定的那一轮。若 agent 在当轮已主动提交，hook 不会重复提醒，另有合适约定时再验证。否则，检查轮末是否生成 `pendingCheck`。等用户在同一会话发出下一条普通消息后，核对提醒是否出现、标记是否清除。内容符合入库标准时，再检查这一轮的 `submit` 回执。
 
 即使按项目安装，状态文件也在宿主全局配置目录的 `x2-intake/state/`。Claude Code 和 Codex 的根目录分别是 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` 和 `${CODEX_HOME:-$HOME/.codex}`。Cursor 请在 Agents Window 验证，文件为 `~/.cursor/x2-intake/state/<conversation_id>.json`。
 

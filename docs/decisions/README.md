@@ -9,7 +9,7 @@
 | 会话里提炼的结论怎样成为正式记忆？ | [03 入库、审核与反馈](03-intake-and-review.md) |
 | 知道编号和只记得大意时，X2 分别怎样找记忆？ | [04 检索、标签与向量索引](04-retrieval.md) |
 | 外部 agent 需要哪些接入配置，hook 又做什么？ | [05 客户端与 MCP](05-clients-and-mcp.md) |
-| 同一条记忆出现多份，或有内容需要修正时，后台怎样处理？ | [06 整理与维护任务](06-upkeep-tasks.md) |
+| 怎样整理重复或过时的记忆，又避免反复改动？ | [06 整理与维护任务](06-upkeep-tasks.md) |
 | 审核、整理和对话各由谁负责，怎样控制模型开销？ | [07 内置 agent](07-builtin-agents.md) |
 | 内置 agent 和向量索引怎样复用模型连接？ | [08 模型供应商](08-model-providers.md) |
 | 从哪里查后台任务、模型调用和检索效果？ | [09 基础设施与观测](09-infra-and-observability.md) |

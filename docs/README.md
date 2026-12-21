@@ -6,8 +6,8 @@
 
 | 想做什么 | 从哪里开始 |
 |---|---|
-| 让 agent 自己配置连接 | [签发密钥并交给 agent 配置](../README.md#接入-agent) |
-| 自己安装、升级或卸载 hook | [客户端接入](../clients/README.md) |
+| 让 agent 自己配置连接 | [创建身份并委托 agent 接入](../README.md#接入-agent) |
+| 为已接入的客户端安装、升级或卸载 hook | [客户端接入](../clients/README.md) |
 | 检查为什么新会话找不到记忆 | [逐步检查连接、提交、审核和读回](../clients/AGENT_SETUP.md#3-验证) |
 | 用脚本查记忆或写客户端 | [HTTP 和 MCP 示例](03-api.md#调用示例) · [API 契约](03-api.md) |
 

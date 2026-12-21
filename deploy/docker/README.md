@@ -10,7 +10,7 @@ Compose 会在同一台机器上运行数据库、X2 server 和网页入口。�
 
 ## 1. 准备
 
-准备 Docker Engine 28 或更新版本、Compose v2、OpenSSL 和 curl。首次登录后还需要 [OpenAI 兼容模型服务的 API 地址和 key](../README.md#模型配置)。
+准备 Docker Engine 28 或更新版本、Compose v2、OpenSSL 和 curl。还需准备兼容 OpenAI API 的模型服务。向量模型须支持 1024 维输出，审核模型须支持工具调用。启动前可先核对[接口要求和数据范围](../README.md#模型配置)。
 
 ## 2. 启动
 
