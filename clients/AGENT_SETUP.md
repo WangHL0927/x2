@@ -14,7 +14,7 @@
 
 仅操作用户指定的客户端。MCP 配置对当前用户生效，hook 可以另选范围。把下列示例中的 `https://x2.example.com` 换成服务基址，保留末尾的 `/mcp`。
 
-Claude Code 和 Codex 都从宿主启动环境读取 `X2_API_KEY`。在终端启动时，由启动宿主的 shell 导出变量。图形界面启动时，确认宿主进程能读取该变量。
+Claude Code 和 Codex 都从启动环境读取 `X2_API_KEY`。从终端启动时，在同一个终端设置密钥并启动客户端，见 [Codex 命令行示例](../README.md#接入-agent)。使用桌面应用时，在终端里导出变量不会影响已经打开的应用。请用户确认应用的启动环境已设置该变量，然后完全退出并重新启动应用。
 
 ### Claude Code
 
@@ -97,7 +97,7 @@ node clients/install.mjs --global --host cursor --dry-run
 
 ### 审核
 
-有 `draft_id` 时，在已登录的浏览器打开 `<console 地址>/drafts/<draft_id>`。没有回执时，到「记忆 › 草稿」把「审核状态」设为「全部」，按 Agent 和约定查找。
+有 `draft_id` 时，在已登录的浏览器打开 `<console 地址>/drafts/<draft_id>`。没有回执时，到「记忆 › 草稿」切到「全部」，按 Agent 和约定查找。默认的「需关注」只显示待人工审核或审核出错的草稿。
 
 | 看到的结果 | 接下来做什么 |
 |---|---|
