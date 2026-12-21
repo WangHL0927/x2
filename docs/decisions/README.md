@@ -1,17 +1,17 @@
 # 决策记录
 
-这里按主题索引 X2 的现行取舍。每篇说明决定、考虑过的方案和已知代价。
+这些记录解释 X2 为什么这样处理记忆，以及每项选择有什么代价。按问题找到对应主题即可，涉及调用参数和操作步骤时可沿文中的链接查看。
 
-| 要了解的问题 | 决策 |
+| 想了解的问题 | 决策 |
 |---|---|
-| 记忆存在哪里 | [01 存储与记忆模型](01-storage-and-memory-model.md) |
-| 谁能访问记忆 | [02 空间、权限与项目](02-spaces-and-access.md) |
-| 草稿怎么收录 | [03 入库、审核与反馈](03-intake-and-review.md) |
-| 记忆如何被找到 | [04 检索、标签与向量索引](04-retrieval.md) |
-| 外部 agent 怎样接入 | [05 客户端与 MCP](05-clients-and-mcp.md) |
-| 后台如何维护记忆 | [06 整理与维护任务](06-upkeep-tasks.md) |
-| 三个内置角色怎样分工 | [07 内置 agent](07-builtin-agents.md) |
-| 模型连接如何配置 | [08 模型供应商](08-model-providers.md) |
-| 去哪里看运行状态 | [09 基础设施与观测](09-infra-and-observability.md) |
-| 模块如何划分 | [10 代码组织与依赖](10-code-and-dependencies.md) |
-| 如何同步短期状态 | [11 公告牌](11-board.md) |
+| 一条记忆怎样保存，更新或归档后还能查到什么？ | [01 存储与记忆模型](01-storage-and-memory-model.md) |
+| 哪些 agent 能访问一条记忆，项目归属又有什么用？ | [02 空间、权限与项目](02-spaces-and-access.md) |
+| 会话里提炼的结论怎样成为正式记忆？ | [03 入库、审核与反馈](03-intake-and-review.md) |
+| 知道编号和只记得大意时，X2 分别怎样找记忆？ | [04 检索、标签与向量索引](04-retrieval.md) |
+| 外部 agent 需要哪些接入配置，hook 又做什么？ | [05 客户端与 MCP](05-clients-and-mcp.md) |
+| 怎样整理重复或过时的记忆，又避免反复改动？ | [06 整理与维护任务](06-upkeep-tasks.md) |
+| 审核、整理和对话各由谁负责，怎样控制模型开销？ | [07 内置 agent](07-builtin-agents.md) |
+| 内置 agent 和向量索引怎样复用模型连接？ | [08 模型供应商](08-model-providers.md) |
+| 从哪里查后台任务、模型调用和检索效果？ | [09 基础设施与观测](09-infra-and-observability.md) |
+| 业务改动放在哪个模块，哪些工作交给 SDK？ | [10 代码组织与依赖](10-code-and-dependencies.md) |
+| 会变化、会过期的状态怎样同步到会话？ | [11 公告牌](11-board.md) |
