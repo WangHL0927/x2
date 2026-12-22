@@ -3,11 +3,11 @@ import type { PoolClient } from 'pg';
 import { access } from '../access/index.ts';
 import { requireUser } from '../access/index.ts';
 import type { Database, Kind } from '../shared/index.ts';
-import { loadEmbedding } from '../ai/index.ts';
+import { loadEmbedding, shortBodyLimit } from '../ai/index.ts';
 import type { Context } from '../access/index.ts';
 import { submit } from '../intake/index.ts';
-import { enqueueTask, logTaskError, maxConsolidatePages } from '../tasks/index.ts';
-import { bodyTask, draftOpen, openDraftPages, taskOpen } from '../shared/index.ts';
+import { enqueueOverviewRefresh, enqueueTask, logTaskError, maxConsolidatePages } from '../tasks/index.ts';
+import { bodyTask, draftOpen, isOverview, log, openDraftPages, staleDetail, taskOpen, unarrangedPage } from '../shared/index.ts';
 import { enqueueTagEvidence } from './tag-evidence.ts';
 
 type Group = { page_ids: string[] };
@@ -29,7 +29,7 @@ function scanSettings(env: NodeJS.ProcessEnv) {
   };
 }
 
-export function groupConsolidationCandidates(candidates: Candidate[], edges: Edge[], requireFragment = true) {
+export function groupConsolidationCandidates(candidates: Candidate[], edges: Edge[], pinned = false) {
   const groups = new Set(candidates.map(page => [page]));
   const byPage = new Map([...groups].flatMap(group => group.map(page => [page.id, group] as const)));
   const neighbors = new Map(candidates.map(page => [page.id, new Set<string>()]));
@@ -55,8 +55,13 @@ export function groupConsolidationCandidates(candidates: Candidate[], edges: Edg
   }
   const accepted: Group[] = [];
   for (const group of groups) {
-    if (group.length < 2 || group.length > maxConsolidatePages) continue;
-    if (requireFragment && !group.some(page => page.kind === 'fragment')) continue;
+    if (group.length > maxConsolidatePages) {
+      log.warn('consolidate_group_skipped', { pages: group.length });
+      continue;
+    }
+    // Two pages are worth a look when one may repeat the other. A topic needs three.
+    const minimum = pinned || group.some(page => page.kind === 'fragment') ? 2 : 3;
+    if (group.length < minimum) continue;
     accepted.push({ page_ids: group.map(page => page.id).sort() });
   }
   return accepted;
@@ -70,7 +75,7 @@ async function scanSpace(client: PoolClient, spaceId: string,
     where p.space_id = $1 and p.status = 'active'
       and p.embedding_rev = p.rev and p.embedding_model = $2
       and (p.kind = 'rule') = $3
-      and ${unoccupiedPage(bodyTask)}
+      and ${unarrangedPage} and ${unoccupiedPage(bodyTask)}
     order by p.id`, [spaceId, model, pinned]);
   const { rows: edges } = await client.query<Edge>(`
     with candidates as materialized (
@@ -85,13 +90,28 @@ async function scanSpace(client: PoolClient, spaceId: string,
     )
     select p, q from pairs where sim >= $2 or (sim >= 0.6 and shared_tags >= 2)
     order by sim desc, p, q`, [candidates.map(page => page.id), similarity, pinned]);
-  return groupConsolidationCandidates(candidates, edges, !pinned);
+  return groupConsolidationCandidates(candidates, edges, pinned);
+}
+
+async function findOversized(client: PoolClient, spaceIds: string[]) {
+  const { rows } = await client.query<{ id: string }>(`
+    select p.id from page p where p.space_id = any($1::uuid[]) and p.status = 'active'
+      and char_length(p.body) > $2 and ${unarrangedPage} and ${unoccupiedPage(bodyTask)}
+    order by p.id`, [spaceIds, shortBodyLimit]);
+  return rows;
+}
+
+async function findStaleOverviews(client: PoolClient, spaceIds: string[]) {
+  const { rows } = await client.query<{ id: string }>(`
+    select distinct p.overview_id as id from page p where p.space_id = any($1::uuid[]) and ${staleDetail('p')}
+    order by id`, [spaceIds]);
+  return rows;
 }
 
 async function findStaleFragments(client: PoolClient, tenantId: string, spaceIds: string[], groupedPageIds: string[], now: Date) {
   const { rows } = await client.query<{ id: string; rev: number }>(`
     select p.id, p.rev from page p
-    where p.space_id = any($1::uuid[]) and p.status = 'active' and p.kind = 'fragment'
+    where p.space_id = any($1::uuid[]) and p.status = 'active' and p.kind = 'fragment' and p.overview_id is null
       and p.updated_at < $2::timestamptz - 30 * interval '24 hours'
       and p.id <> all($3::uuid[])
       and ${unoccupiedPage()}
@@ -108,7 +128,7 @@ async function findStaleFragments(client: PoolClient, tenantId: string, spaceIds
 async function findStalePinned(client: PoolClient, tenantId: string, spaceIds: string[], groupedPageIds: string[], now: Date) {
   const { rows } = await client.query<{ id: string; rev: number }>(`
     select p.id, p.rev from page p
-    where p.space_id = any($1::uuid[]) and p.status = 'active' and p.kind = 'rule'
+    where p.space_id = any($1::uuid[]) and p.status = 'active' and p.kind = 'rule' and not ${isOverview('p')}
       and p.updated_at < $2::timestamptz - 90 * interval '24 hours'
       and p.id <> all($3::uuid[])
       and ${unoccupiedPage()}
@@ -157,6 +177,15 @@ export async function scanConsolidation(db: Database, env: NodeJS.ProcessEnv, no
         const principalId = tenant.automation_user_id;
         const actor = { id: principalId, tenant_id: id, principal_type: 'user' as const, name: tenant.username };
         const rights = await access(client, actor);
+        // Changes one structure at a time: a page queued for a split is occupied when groups are formed.
+        for (const page of await findStaleOverviews(client, rights.write_space_ids)) {
+          await db.tx(tx => enqueueOverviewRefresh(tx, id, page.id));
+        }
+        for (const page of await findOversized(client, rights.write_space_ids)) {
+          await db.tx(tx => enqueueTask(tx, {
+            tenantId: id, principalId, kind: 'organize', pageIds: [page.id], input: { mode: 'split' }
+          }));
+        }
         const groups: Group[] = [];
         for (const spaceId of rights.write_space_ids) {
           for (const pinned of [false, true]) {
@@ -166,7 +195,7 @@ export async function scanConsolidation(db: Database, env: NodeJS.ProcessEnv, no
         const groupedPageIds: string[] = [];
         for (const group of groups) {
           const taskId = await db.tx(tx => enqueueTask(tx, {
-            tenantId: id, principalId, kind: 'consolidate', pageIds: group.page_ids
+            tenantId: id, principalId, kind: 'organize', pageIds: group.page_ids, input: { mode: 'group' }
           }));
           if (!taskId) continue;
           groupedPageIds.push(...group.page_ids);

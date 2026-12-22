@@ -8,5 +8,7 @@ export { feedbackInput, queryInput, readInput } from './inputs.ts';
 export { memoryRoutes } from './routes.ts';
 export { runTool, toolSpecs } from './agent-tools.ts';
 export { BuiltinInterrupted, builtinRunTimeMs, startBuiltinRun } from './builtin-runs.ts';
+export { blockProblems, detailBody, markdownBlocks, overviewEntries, removeOverviewEntries, renderOverview,
+  setOverviewEntries } from './overviews.ts';
 export { pageManifestColumns } from './pages.ts';
 export type { PageManifest } from './pages.ts';

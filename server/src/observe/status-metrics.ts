@@ -220,8 +220,8 @@ async function healthSection(db: Database, rights: Access, scope: Scope, range: 
         count(*) filter (where type = 'absorbed')::int as absorbed_pages
       from events group by 1`, [rights.read_space_ids, range.from, range.to]),
     db.one<{ count: number }>(`select
-      (select count(*) from task where space_id = any($1::uuid[]) and kind = 'consolidate' and ${taskOpen})::int
-      + (select count(*) from draft where space_id = any($1::uuid[]) and op = 'consolidate' and ${draftOpen})::int as count`,
+      (select count(*) from task where space_id = any($1::uuid[]) and kind in ('consolidate', 'organize') and ${taskOpen})::int
+      + (select count(*) from draft where space_id = any($1::uuid[]) and op in ('consolidate', 'organize') and ${draftOpen})::int as count`,
     [rights.read_space_ids])
   ]);
   const changeByDay = byDay(changes);

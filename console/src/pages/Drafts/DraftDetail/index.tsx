@@ -40,6 +40,7 @@ import { semanticLabels } from '@/semantics'
 import { formatDateTime } from '@/utils/datetime'
 import ConsolidateComparison from '../ConsolidateComparison'
 import DraftComparison from '../DraftComparison'
+import OrganizeComparison from '../OrganizeComparison'
 import QueueLinks from '../QueueLinks'
 import {
   draftTitle,
@@ -747,7 +748,13 @@ const DraftContent: React.FC<{
       {tab === 'content' && (
         <>
           <Card variant="borderless" classNames={{ body: 'app-stack' }}>
-            {merging && (isOpen(draft) || overruleCandidate) ? (
+            {draft.op === 'organize' && draft.organize ? (
+              <OrganizeComparison
+                organize={draft.organize}
+                title={title}
+                targetId={draft.target_page_id}
+              />
+            ) : merging && (isOpen(draft) || overruleCandidate) ? (
               <ConsolidateComparison draft={draft} />
             ) : draft.target_page_id && isOpen(draft) && draft.op !== 'create' ? (
               <DraftComparison draft={draft} id={draft.target_page_id} />

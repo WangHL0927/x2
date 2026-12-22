@@ -4,6 +4,7 @@ import type { Access, Actor, Principal } from '../access/index.ts';
 import type { Database } from '../shared/index.ts';
 import { lockReviewWrites } from '../shared/index.ts';
 import { validateConsolidation } from './consolidation.ts';
+import { organizeComparison, validateOrganize } from './overviews.ts';
 import { decideDraft, decisionFields, isGenerated, reviewJudgmentLimit } from './drafts.ts';
 import type { Draft } from './drafts.ts';
 import type { Assessment } from '../ai/index.ts';
@@ -79,6 +80,11 @@ async function validGrounds(query: (sql: string, params: unknown[]) => Promise<{
   return true;
 }
 
+// Most pages belong to no overview, so the model input names only those that do.
+function listed<T extends PageManifest>({ overview_id, is_overview, ...page }: T) {
+  return { ...page, ...(overview_id && { overview_id }), ...(is_overview && { is_overview }) };
+}
+
 type MergeTarget = { id: string; space_id: string; rev: number };
 
 type ReviewAttempt = {
@@ -96,6 +102,7 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
   const group = draft.op === 'consolidate' ? await validateConsolidation(db, draft, rights.tenant_id) : undefined;
   // An invalid group is recorded by the locked decision path.
   if (draft.op === 'consolidate' && !group) return rule('reject', 'conflict');
+  if (draft.op === 'organize') return assessOrganize(db, principal, rights, draft, signal, attempt);
   if (draft.op !== 'create' && !group) {
     if (draft.target?.status === 'archived' && draft.op === 'update') {
       return rule('reject', 'target_not_active');
@@ -140,7 +147,7 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
   const spaces = new Map(reviewRights.spaces.map(({ space, id }) => [space, id]));
   related = related.filter(page => reviewRights.read_space_ids.includes(page.space_id));
   const relatedPages = related.map(({ space_id, ...page }) => ({
-    ...page, space: reviewRights.spaces.find(space => space.id === space_id)?.space,
+    ...listed(page), space: reviewRights.spaces.find(space => space.id === space_id)?.space,
     writable: reviewRights.write_space_ids.includes(space_id)
   }));
   const initialPages = group ? group.pages.map(({ id, rev }) => ({ id, rev, space_id: draft.space_id }))
@@ -152,8 +159,8 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
     draft: { op: draft.op, kind: fields.kind ?? target!.kind, space: draft.space,
       proposed: { ...fields, ...draftContent }, ...(draft.op === 'delete' && reason !== undefined && { reason }),
       ...(draft.explicit && { explicit: true }), source_type: draft.source_type, evidence },
-    ...(group ? { original_pages: group.pages.map(({ body: _body, ...page }) => page), target: group.target.id }
-      : { target: draft.target, related_pages: relatedPages }),
+    ...(group ? { original_pages: group.pages.map(({ body: _body, ...page }) => listed(page)), target: group.target.id }
+      : { target: draft.target && listed(draft.target), related_pages: relatedPages }),
     ...(draft.merge_retry_target_id && { updated_merge_target: draft.merge_retry_target_id }),
     allow_merge: allowMerge, tag_vocabulary
   });
@@ -237,8 +244,9 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
       select ${pageManifestColumns} from page p where p.id = $1 and p.space_id = $2 and p.rev = $3
         and p.status = 'active'`, [relatedTarget.id, relatedTarget.space_id, relatedTarget.rev]);
     if (!target) return rule('reject', 'conflict');
+    if (target.is_overview) return { error: 'ai_invalid_references', model: ai.model, prompt_version: ai.prompt_version };
     const merged = await review.stage('merge', {
-      outcome: assessment.model_outcome, target, tag_vocabulary: await tagVocabulary(db, relatedTarget.space_id)
+      outcome: assessment.model_outcome, target: listed(target), tag_vocabulary: await tagVocabulary(db, relatedTarget.space_id)
     }, {
       spec: mergeToolSpec.spec,
       async parse(call) {
@@ -277,6 +285,37 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
     title: revised.data.title, kind: revised.data.kind, body: revised.data.body,
     target_space: destination.space, target_space_id: destination.id
   } };
+}
+
+async function assessOrganize(db: Database, principal: Principal, rights: Access, draft: Candidate,
+  signal: AbortSignal, attempt: ReviewAttempt): Promise<Assessment | ReviewFailure> {
+  const valid = await validateOrganize(db, draft, rights.tenant_id);
+  if (!valid) return rule('reject', 'conflict');
+  const profile = await builtinProfile(db, principal.tenant_id, 'reviewer');
+  if (!profile) return { error: 'ai_not_configured' };
+  const budget = attempt.budget = new RunBudget(attempt.deadline, profile.max_requests, signal);
+  const ai = await loadReviewer(profile);
+  if (ai.unavailable) return { error: ai.unavailable };
+  attempt.promptVersion = ai.prompt_version;
+  const { target, pages } = valid;
+  const { mode, intro, entries } = await organizeComparison(db, draft);
+  const title = draft.proposed.title ?? target!.title;
+  const actor: Actor = { ...principal, name: draft.submitter_name };
+  const review = attempt.run = await startReviewConversation(db, actor, draft.id, title, ai,
+    await loadEmbedding(db, principal.tenant_id), budget, {
+      stage: 'review_overview', input: {
+        draft: { mode, title, intro, entries },
+        ...(target && { target: { id: target.id, title: target.title, ...(mode !== 'split' && { body: target.body }) } })
+      },
+      pages: [...pages, ...(target ? [target] : [])].map(({ id, rev }) => ({ id, rev, space_id: draft.space_id })),
+      spaces: new Map(rights.spaces.map(({ space, id }) => [space, id]))
+    });
+  attempt.stopHeartbeat = review.startHeartbeat();
+  const verdict = await review.stage<ReviewVerdict>('review_overview', null, verdictToolSpec);
+  if ('error' in verdict) return verdict;
+  const assessment = reviewAssessment(verdict.data, new Set(review.seen.keys()), ai.model, ai.prompt_version, true, false);
+  return 'error' in assessment ? assessment
+    : { ...assessment, context_space_ids: [...new Set([...review.seen.values()].map(page => page.space_id))] };
 }
 
 // 审核失败都不转人工：判断、容量、额度、依据过期类累计满 reviewJudgmentLimit 次驳回；
@@ -381,8 +420,10 @@ function publishAssessment(db: Database, principal: Principal, id: string, attem
     let recordedFailure: ReviewError | undefined;
     let decision: Assessment | undefined;
     if ('error' in assessment) {
-      if (!runBudgetFailure.has(assessment.error) && current.op === 'consolidate'
-          && !await validateConsolidation(tx, current, principal.tenant_id, true)) {
+      const invalidated = !runBudgetFailure.has(assessment.error) && (
+        (current.op === 'consolidate' && !await validateConsolidation(tx, current, principal.tenant_id, true))
+        || (current.op === 'organize' && !await validateOrganize(tx, current, principal.tenant_id, true)));
+      if (invalidated) {
         await decideDraft(tx, currentRights, current, rule('reject', 'conflict'),
           await builtinPrincipal(tx, principal.tenant_id, 'reviewer'), 'review');
       } else {
@@ -552,20 +593,20 @@ export async function reviewBatch(db: Database, env: NodeJS.ProcessEnv, signal: 
     const principals = await db.query<Principal>(`
       select id, tenant_id, 'user' as principal_type from app_user
       union all select id, tenant_id, 'agent' from agent where disabled_at is null and not builtin`);
-    const candidates: { id: string; created_at: Date; review_retry_at: Date | null; principal: Principal }[] = [];
+    const candidates: { id: string; background: boolean; created_at: Date; review_retry_at: Date | null; principal: Principal }[] = [];
     for (const principal of principals) {
       if (signal.aborted) return processed;
       tenantInProgress = principal.tenant_id;
-      const drafts = await db.query<{ id: string; created_at: Date; review_retry_at: Date | null }>(`
-        select d.id, d.created_at, d.review_retry_at from draft d join space s on s.id = d.space_id
+      const drafts = await db.query<Omit<typeof candidates[number], 'principal'>>(`
+        select d.id, d.channel is not distinct from 'curate' as background, d.created_at, d.review_retry_at from draft d join space s on s.id = d.space_id
         where s.tenant_id = $3 and ${eligibleForReview} and d.principal_id = $1 and d.principal_type = $2
-        order by d.review_retry_at nulls first, d.created_at, d.id limit $4`,
+        order by background, d.review_retry_at nulls first, d.created_at, d.id limit $4`,
       [principal.id, principal.principal_type, principal.tenant_id, remaining]);
       candidates.push(...drafts.map(draft => ({ ...draft, principal })));
     }
-    // New drafts go first so a retrying batch does not hold up the rest of the queue.
+    // Submitted drafts go before the curator's. New drafts go first so a retrying batch does not hold up the rest.
     const checkedAt = (draft: typeof candidates[number]) => draft.review_retry_at?.getTime() ?? 0;
-    candidates.sort((a, b) => checkedAt(a) - checkedAt(b)
+    candidates.sort((a, b) => Number(a.background) - Number(b.background) || checkedAt(a) - checkedAt(b)
       || a.created_at.getTime() - b.created_at.getTime() || a.id.localeCompare(b.id));
     if (!candidates.length || signal.aborted) return processed;
     tenantInProgress = undefined;

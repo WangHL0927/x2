@@ -37,7 +37,7 @@ const tools = [
     // Keep the external project hint out of the built-in agents' per-request context budget.
     schema: queryInput.omit({ project: true }), run: query
   }),
-  defineTool({ name: 'read', description: 'Read a page by ID or continue reading by offset', schema: readInput, run: read })
+  defineTool({ name: 'read', description: 'Read a page by ID or continue reading by offset. An overview page lists detail pages: read the linked detail before relying on a line.', schema: readInput, run: read })
 ];
 
 export const toolSpecs = tools.map(tool => tool.spec);

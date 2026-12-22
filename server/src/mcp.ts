@@ -23,7 +23,7 @@ const tools = {
     schema: queryInput, run: query
   },
   read: {
-    description: 'Read a page by ID or continue reading by offset. When continuing, pass the `rev` returned by the first read.',
+    description: 'Read a page by ID or continue reading by offset. When continuing, pass the `rev` returned by the first read. An overview page lists its detail pages, one per line. Use its lines to choose and locate, and read the linked detail page before acting on one. `stale_details` names details that are newer than their line.',
     schema: readInput, run: read
   },
   submit: {

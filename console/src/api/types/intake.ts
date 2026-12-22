@@ -1,9 +1,9 @@
 import type { DraftState, Kind } from '@/semantics'
 import type { Content } from './memory'
 import type { Channel, PrincipalRef } from './shared'
-import type { TaskKind } from './tasks'
+import type { OrganizeMode, TaskKind } from './tasks'
 
-export type DraftOp = 'create' | 'update' | 'delete' | 'consolidate'
+export type DraftOp = 'create' | 'update' | 'delete' | 'consolidate' | 'organize'
 export type Reviewer = 'rule' | 'ai' | 'human'
 type ReviewFailure = { category: string }
 export type Decision = {
@@ -35,6 +35,18 @@ export type Draft = {
   task?: { id: string; kind: TaskKind } | null
   followup_draft: { id: string; title: string | null } | null
   consolidate_pages?: { id: string; base_rev?: number; title?: string; body?: string }[]
+  organize?: {
+    mode: OrganizeMode
+    intro?: string
+    entries: {
+      page_id?: string
+      rev?: number
+      title?: string
+      entry: string
+      before?: string | null
+      body?: string
+    }[]
+  }
   target_page_id: string | null
   page_id: string | null
   target_title: string | null

@@ -8,7 +8,7 @@ export type { Embedding } from './embedding.ts';
 export { readIntakeInstructions } from './intake.ts';
 export { recordModelUsage } from './model-usage.ts';
 export type { ModelUsage } from './model-usage.ts';
-export { curatorTools, loadCurator, loadReviewer, loadTagger,
+export { checkEntryTool, curatorTools, loadCurator, loadOrganizer, loadReviewer, loadTagger, organizeTools, shortBodyLimit, writeEntryTool,
   deletionVerdictToolSpec, filePath, mergeToolSpec, reviewAssessment, reviewLoopFailure, ReviewModelError, revisionToolSpec, sectionPaths, verdictToolSpec } from './review-ai.ts';
 export type { Assessment, BuiltinModel, ReviewFailure, ReviewVerdict } from './review-ai.ts';
 export { configurationReviewErrors } from './review-failures.ts';

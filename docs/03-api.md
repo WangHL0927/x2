@@ -221,6 +221,7 @@ MCP 客户端可用同样的流程调用 `query` 和 `read`。如果 `next_offse
 - 返回字段含 `request_id, id, kind, title, space, projects, status, rev, body, next_offset, updated_at, tags`。HTTP 还提供 `tags_locked, evidence_snippet, feedback, noted_quality_feedback, recalls_30d`。
 - 续读时沿用首次读到的 `rev`，把 `next_offset` 传给 `offset`。当 `offset > 0` 且传入的 `rev` 与当前版本不同时，HTTP 返回 409 `page_changed`，版本在 `details.context.rev`。MCP 返回 `isError: true`，文本 JSON 中有 `reason: "page_changed"` 和 `context.rev`。发生冲突后从头读。省略 `rev` 会按当前版本截取，可能拼接到不同版本的正文。
 - 被并入页按 ID 读取时返回自己的归档内容与版本。若调用者能看到并入目标，REST 和 MCP 均附 `superseded_by: {id, title, status}`。目标已删除时附 `{id, status: "deleted"}`，不带标题。
+- 概览页和细节页见[整理成概览](decisions/06-upkeep-tasks.md#整理成概览)。细节页附 `overview: {id, title}`，指向所属概览。概览页有细节页比对应行新时，附 `stale_details: [{id, title}]`。概览正文里的链接写作 `[标题](page:<ID>)`。HTTP 和 MCP 均返回这两个字段，不适用时省略。
 - `origin` 可能是 `{kind: "draft", draft_id, submitter}`、`{kind: "hidden"}` 或 `{kind: "system"}`。关联草稿及其原草稿均可见时显示草稿来源，`submitter` 为 `{type, id, name}`。没有关联草稿时标为系统写入。HTTP 的 `evidence_snippet` 取来源草稿证据的第一条非空摘录，无摘录时为 `null`。
 - `feedback` 按当前版本和类型计数，`noted_quality_feedback` 是当前版本带说明的质量反馈条数。console 的 `recalls_30d` 按租户和页面汇总最近 30 个 UTC 自然日（含今天）的 `page_recalls`，无记录时为 0。
 
@@ -381,26 +382,40 @@ REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且
 
 | `kind` | `page_ids` 要求 | `instruction` |
 |---|---|---|
-| `consolidate` | 同一空间内 2–30 个不重复的有效页。知识和碎片可同组，人工发起时不含置顶页，每日扫描将置顶页单独分组 | 省略 |
+| `consolidate` | 同一空间内 2–30 个不重复的有效页。知识和碎片可同组，人工发起时不含置顶页和概览页，每日扫描将置顶页单独分组 | 省略 |
 | `correct` | 1 页 | 人工修正可填 1–2000 字符。省略时使用当前版本最近 10 条带说明的质量反馈 |
 | `refresh_tags` | 1 页 | 省略 |
 
-- 修正指令和可用反馈都缺失时，返回 400 `invalid_input`，`instruction` 标为 `required`。其他任务传入指令时返回 400 `invalid_input`，`instruction` 标为 `unsupported`。
-- 各页所在空间必须可写。页数不满足要求或页跨空间时分别返回 400 `invalid_page_count`、`mixed_space`。其他结果包括 409 `page_pinned`、`page_not_active`、`task_overlap`，403 `space_read_only` 或 404 `not_found`。任务状态不允许重试或放弃时返回 409 `task_state_invalid`。
+- 修正指令和可用反馈都缺失时，返回 400 `invalid_input`，`instruction` 标为 `required`。其他任务传入指令时返回 400 `invalid_input`，`instruction` 标为 `unsupported`。`organize` 任务只由系统创建。
+- 各页所在空间必须可写。页数不满足要求或页跨空间时分别返回 400 `invalid_page_count`、`mixed_space`。其他结果包括 409 `page_pinned`、`page_is_overview`、`page_not_active`、`task_overlap`，403 `space_read_only` 或 404 `not_found`。任务状态不允许重试或放弃时返回 409 `task_state_invalid`。
 
 #### 任务列表与回执
 
 - `/task/list` 按可读空间过滤，可用 `id` 定位单条任务。按 `created_at desc, id desc` 排序，返回 `{items, total}`。第一页从 1 起，默认每页 20 条，最多 100 条。`state` 可传一个值或数组，取值为 `queued`、`running`、`done`、`failed`、`dismissed`。
-- 任务条目含 `id, kind, state, space, pages: [{id, title}], input, attempts, result, draft, draft_count, can_dismiss, can_retry, created_at`。`input` 只公开 `instruction`。`conversation_id` 指向[回放](#内置-agent-会话)，尚无会话时为 `null`。`draft_count` 为该任务在同一空间产出的草稿总数。两个操作标记按当前状态和租约计算，实际重试或放弃仍要求空间可写。
-- `draft` 为本次完成时生成的草稿 `{id, state, reason?, page?}`，未生成时为 `null`。`reason` 仅在驳回时返回，`page` 为已发布且仍存在的页 `{id, title}`。`result` 为 `{no_change: true, reason}`、`{error}`、`{tags}` 或 `null`，刷新成功时在 `result.tags` 返回写入后的标签。
+- 任务条目含 `id, kind, state, space, pages: [{id, title}], input, attempts, result, draft, draft_count, can_dismiss, can_retry, created_at`。`input` 只公开 `instruction` 和 `organize` 任务的 `mode`。`conversation_id` 指向[回放](#内置-agent-会话)，尚无会话时为 `null`。`draft_count` 为该任务在同一空间产出的草稿总数。两个操作标记按当前状态和租约计算，实际重试或放弃仍要求空间可写。
+- `draft` 为本次完成时生成的草稿 `{id, state, reason?, page?}`，未生成时为 `null`。`reason` 仅在驳回时返回，`page` 为已发布且仍存在的页 `{id, title}`。`result` 为 `{no_change: true, reason}`、`{error}`、`{tags}`、`{duplicates}` 或 `null`，刷新成功时在 `result.tags` 返回写入后的标签。
 
 #### 自动整理与关联草稿
 
 修正任务可以生成更新草稿，也可以在整页失效时生成删除草稿。人工任务以发起者的身份运行。修正稿写回前，系统会再次核对权限和页面版本。
 
-配置整理用户和向量模型后，系统每天为每个租户扫描一次，在整理用户可写的空间内查找相近的页面。一次合并只涉及同一空间内的页面。自动分组会比较页面向量和共享标签。普通分组至少包含一页碎片，置顶页另行分组。
+配置整理用户和向量模型后，系统每天为每个租户扫描一次，在整理用户可写的空间内查找相近的页面。一次合并只涉及同一空间内的页面。自动分组会比较页面向量和共享标签，置顶页另行分组。分组先交给整理员判断，确认重复后才创建合并任务。
 
 **合并到哪一页。** 系统统计最近 30 个 UTC 自然日（含今天）内，有多少个不同的会话把每页标为有用。只统计能关联到非空查询的反馈，按 `session_key` 去重。会话数最多的页成为合并目标。如果并列，依次优先选择召回次数更多、正文更长、创建更早、ID 更小的页。
+
+**整理成概览。** 每日扫描把相近的页面分组，创建 `organize` 任务，由整理员判断是重复还是同一主题。任务的 `input.mode` 有三种。
+
+| `mode` | 何时创建 | 结果 |
+|---|---|---|
+| `group` | 一组相近且没有归属的页面。含碎片或均为置顶时至少 2 页，其余至少 3 页，最多 30 页 | 有重复时转为 `consolidate` 任务，任务结果为 `{duplicates}`，值为重复的组数。没有重复时生成草稿，新建概览或补进已有概览。置顶页只判断重复 |
+| `split` | 正文超过 8,000 个字符、没有归属也不是概览的页面 | 原页改为概览，各段原文搬到新建的细节页。细节页沿用原页的项目和标签 |
+| `refresh` | 细节页发布了新版本。每日扫描也会补建 | 只重写落后的行 |
+
+概览只能由服务端生成的草稿建立，一篇最多 30 行。审核员通过新建草稿时，可以把新页挂到同空间未满的概览下，裁决里记为 `overview_page_id`。挂接失败时照常发布，不影响裁决。
+
+外部提交 `op: "organize"` 返回 400。来自这类任务的草稿，详情附 `organize: {mode, intro?, entries: [{page_id?, rev?, title?, entry, before?, body?}]}`。`before` 是更新前的行，`body` 是拆分后细节页的正文，原页版本已变时省略。
+
+用户编辑概览时删掉某一行，对应页面解除归属，该版本不再自动挂回。概览页不能作为 `consolidate` 任务的成员，也不能成为合并或取代的目标，返回 409 `page_is_overview` 或按冲突处理。
 
 **如何核对原页。** 从任务生成的草稿带有 `task: {id, kind}`。整理草稿尚未终结，或当前用户有权改判 AI 的驳回结果时，详情还会返回 `consolidate_pages: [{id, base_rev, title?, body?}]`。无法按原版本读取某页时，省略该页的标题和正文。
 
@@ -417,6 +432,8 @@ REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且
 | 执行整理任务时，发现页面版本已变或分组已失效 | 以 `done` 结束任务，结果为 `{no_change: true, reason: "stale"}`。 |
 | 合并稿或带人工指令的更新稿在发布时发生冲突，或规则审核判为 `conflict` | 按当前页版本重新入队。此类重新入队不限制次数。 |
 | 仅由反馈触发的更新稿，或修正任务生成的删除草稿，因版本冲突被驳回 | 结束任务，不再重试。 |
+| 整理概览的草稿发布时，相关页面已变或有其他任务、草稿占用 | 驳回这份草稿并结束任务。页面仍需整理时由下次扫描重新创建。更新概览的草稿只要求对应的行仍在。 |
+| 整理概览的任务失败，或草稿因 `ai_failed` 被驳回 | 下次扫描重新创建。同一组页面版本累计三次后不再创建。判断为重复的任务也计入次数，因占用或版本变化作废的不计。 |
 | 上次整理认为无需修改，或审核根据内容驳回草稿且原因不是版本冲突 | 记录冷却标记。任务失败、放弃或因 `ai_failed` 被驳回时不设置标记。 |
 
 自动扫描检查同一分组的最新任务。如果该任务有冷却标记，且分组成员和页面版本都没变，就跳过这组页面。判断只看标记是否存在，不比较时间。改变标签、反馈、模型或提示词也不会解除这个限制。人工发起的任务和由反馈触发的修正不做这项检查。
@@ -537,7 +554,7 @@ REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且
 | `/conversation/agent-get` | `{id}` | 用户。[内置 Agent 回放](#内置-agent-会话) |
 
 - 用户可访问列表、按草稿或任务定位和回放，均按处理对象所在空间的读权限过滤。不可见的草稿、任务或会话返回 404。回放保留运行记录，隐藏包含其他不可读空间内容的整次运行消息。
-- `/conversation/agent-list` 返回 `{items, total}`。`page` 从 1 起，`rows` 默认 30、上限 100，按 `(updated_at, id)` 倒序。每项共有 `{id, title, state, updated_at, duration_ms, steps, tokens}`。审核员会话带 `draft_id`，整理员会话带 `task_id`、`kind`（`consolidate` 或 `correct`）和 `page_count`。状态取当前草稿或任务状态，耗时、步数和 token 取最新运行。步数按模型回复计，尚无耗时或 token 记录时为 `null`。
+- `/conversation/agent-list` 返回 `{items, total}`。`page` 从 1 起，`rows` 默认 30、上限 100，按 `(updated_at, id)` 倒序。每项共有 `{id, title, state, updated_at, duration_ms, steps, tokens}`。审核员会话带 `draft_id`，整理员会话带 `task_id`、`kind`（`consolidate`、`correct` 或 `organize`）和 `page_count`。状态取当前草稿或任务状态，耗时、步数和 token 取最新运行。步数按模型回复计，尚无耗时或 token 记录时为 `null`。
 - `/conversation/agent-get` 返回 `{id, agent_id, agent_name, title, updated_at, duration_ms, steps, tokens, messages, runs, files}` 和处理对象的 `draft_id` 或 `task_id`。`files` 是工作目录中按路径排序的 `{path, content}`。工作目录可能含有不可读空间的内容时，隐藏文件及受影响的运行消息。消息格式与对话相同，`tool_calls` 的元素可带 `analysis: {requests, tokens, status}`。运行另带 `attempt` 和 `profile_rev`，按尝试顺序返回。租约过期的运行记为 `failed`，错误码为 `interrupted`。审核裁决的 `decision.run_id` 指向应用该裁决的运行。
 - 常规草稿审核、修订、合并正文及整理稿审核均使用内置会话，重试沿用会话。[运行与预算](decisions/07-builtin-agents.md#决定)
 
@@ -685,7 +702,7 @@ REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且
 | 工具 | 参数与返回 |
 |---|---|
 | `query` | `{q?, spaces?, project?, kind?, rows?}`，`project` 是可选的项目名提示。项目名不存在时按未指定项目检索。`rows` 默认 5，上限 50。返回 `{request_id, pinned, hits, browse?, degraded?}`，`hits` 可能少于 `rows`。`browse` 和 `pinned` 的返回条件与 REST 相同。两个数组的元素形状相同，含 `id, rev, title, kind, space, projects, tags, snippet, snippet_heading?, updated_at` |
-| `read` | `{id, offset?, rev?}`。续读时带首次读到的 `rev`。返回当前页正文、`tags`、分页信息、`origin`、可见的 `superseded_by` 和结果 `request_id` |
+| `read` | `{id, offset?, rev?}`。续读时带首次读到的 `rev`。返回当前页正文、`tags`、分页信息、`origin`、可见的 `superseded_by`、概览相关的 `overview` 和 `stale_details`，以及结果 `request_id` |
 | `submit` | 与 REST 草稿提交共用字段、校验、权限和回执 |
 | `intake_standard` | `{}`，返回 `{text}`，包含提交流程及当前入库标准 |
 | `feedback` | 与 REST 共用批量反馈形状 |
@@ -752,6 +769,7 @@ REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且
 | `board_card_limit` | 40020 | 409 |
 | `review_stale` | 40021 | 409 |
 | `board_card_exists` | 40022 | 409 |
+| `page_is_overview` | 40023 | 409 |
 | `login_rate_limit` | 50001 | 429 |
 | `ai_rate_limited` | 50002 | 429 |
 | `database_unavailable` | 60001 | 503 |

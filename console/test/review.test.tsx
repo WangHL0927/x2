@@ -434,6 +434,27 @@ it('requires the same source comparison and impact confirmation when overruling 
   await screen.findByText('通过后更新《验收指南》，并归档其余 1 页。')
 })
 
+it('publishes an overview after approving its organize draft', async () => {
+  mountQueue(
+    '/drafts/2',
+    {
+      op: 'organize',
+      proposed: { title: '接口概览' },
+      organize: {
+        mode: 'split',
+        intro: '接口使用指南',
+        entries: [{ title: '分页', entry: '按游标续读。', body: '用上一批返回的游标继续读取。' }]
+      },
+      target_page_id: 'kept',
+      base_rev: 1
+    },
+    'approved'
+  )
+  fireEvent.click(await screen.findByRole('button', { name: /^通\s*过$/ }))
+  const published = await screen.findByRole('link', { name: messages['draft.viewPublishedPage'] })
+  expect(published.getAttribute('href')).toBe('/memory/kept')
+})
+
 it('keeps a consolidation undecided when an original changes during confirmation', async () => {
   const draft = mountQueue('/drafts/2', merge, 'approved')
   fireEvent.click(await screen.findByRole('button', { name: messages['draft.approveMerge'] }))

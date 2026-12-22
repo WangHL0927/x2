@@ -50,7 +50,7 @@ export async function runLoop<T>({ system, messages, tools, end, model, lastRequ
     signal.throwIfAborted();
     const last = lastRequest();
     const { content, toolCalls } = await model([systemMessage, ...messages],
-      last ? lastTools : available, last ? lastChoice : undefined, signal, delta);
+      last ? lastTools : available, last || (end && !tools.length) ? lastChoice : undefined, signal, delta);
     signal.throwIfAborted();
     const calls = toolCalls.length ? toolCalls : null;
     await message('assistant', content, calls, null);

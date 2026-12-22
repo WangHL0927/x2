@@ -11,14 +11,14 @@ type Reviewer = Exclude<Awaited<ReturnType<typeof import('../ai/index.ts').loadR
 
 export async function startReviewConversation(db: Database, actor: Actor, draftId: string, title: string,
   ai: Reviewer, embedding: Embedding, runBudget: RunBudget,
-  { input, outline, draftBody, pages, spaces, deletion }: {
-    input: Record<string, unknown>; outline?: () => Record<string, unknown>;
+  { stage: firstStage = 'review', input, outline, draftBody, pages, spaces, deletion }: {
+    stage?: keyof Reviewer['prompts']; input: Record<string, unknown>; outline?: () => Record<string, unknown>;
     draftBody?: string; pages: ReviewedPage[]; spaces: Map<string, string>;
     deletion?: Parameters<typeof deleteCoverageTool>[2];
   }) {
   const run = await db.tx(tx => startBuiltinRun(db, tx, {
     actor, owner: { column: 'draft_id', id: draftId }, title, ai, embedding, runBudget, channel: 'review',
-    input: { ...input, stage: 'review' }, draftBody,
+    input: { ...input, stage: firstStage }, draftBody,
     draftOutline: outline && {
       input: () => ({ ...outline(), stage: 'review' }), system: ai.prompts.review,
       end: (deletion ? deletionVerdictToolSpec : verdictToolSpec).spec

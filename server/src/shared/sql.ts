@@ -5,7 +5,8 @@
 export const draftOpen = "state in ('pending', 'queued_human')";
 export const draftAttention = "(d.state = 'queued_human' or (d.state = 'pending' and d.review_error is not null))";
 export const openDraftPages = `array[d.target_page_id] || array(
-  select (item->>'page_id')::uuid from jsonb_array_elements(coalesce(d.absorbed, '[]'::jsonb)) item
+  select (item->>'page_id')::uuid from jsonb_array_elements(coalesce(d.absorbed, '[]'::jsonb)
+    || case when d.organize->>'mode' = 'group' then d.organize->'entries' else '[]'::jsonb end) item
 )`;
 
 export const visibleReviewContext = (decision: string, readable: string) =>
@@ -19,10 +20,13 @@ export const expiredTaskRun = `exists (
 const ready = `((state = 'queued' and run_after <= now()) or
   (state = 'running' and (lease_until <= now() or ${expiredTaskRun})))`;
 export const taskOpen = "state in ('queued', 'running')";
-export const bodyTask = "kind in ('consolidate', 'correct')";
+export const bodyTask = "kind in ('consolidate', 'correct', 'organize')";
 export const readyTasks = `${taskOpen} and ${ready}`;
 
 // Page
+export const isOverview = (alias: string) => `exists (select from page member where member.overview_id = ${alias}.id)`;
+// The overview line does not describe the detail's current revision.
+export const staleDetail = (alias: string) => `(${alias}.overview_id is not null and ${alias}.overview_rev is distinct from ${alias}.rev)`;
 export const indexFailed = (model = '$1') =>
   `(p.index_attempts >= 3 and p.index_error_rev is not distinct from p.rev and p.index_error_model is not distinct from ${model})`;
 export const qualityTypes = "('wrong', 'stale', 'conflict', 'superseded')";
@@ -72,3 +76,5 @@ export const feedbackAttribution = `r.request_id = f.request_id
   and r.time between f.created_at - interval '168 hours' and f.created_at
   and r.principal_type = f.principal_type and r.principal_id = f.principal_id
   and r.key_id is not distinct from f.key_id`;
+// Neither an overview nor its detail, nor a page released from an overview by hand and unchanged since.
+export const unarrangedPage = `p.overview_id is null and p.overview_rev is distinct from p.rev and not ${isOverview('p')}`;

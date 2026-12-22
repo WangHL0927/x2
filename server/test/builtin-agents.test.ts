@@ -241,8 +241,8 @@ async function reviewLongPage(t: Parameters<typeof retrievalFixture>[0], length:
 }
 
 test('小窗口按 next_offset 读完三万字中文页并完成审核', async t => {
-  // Allow for the optional rev in the read tool schema.
-  await reviewLongPage(t, 30_000, [32_850]);
+  // Allow for the optional rev in the read tool schema and overview_page_id in the verdict.
+  await reviewLongPage(t, 30_000, [33_250]);
 });
 
 test('相同的长页审核在小窗口省略旧读取结果，在百万窗口保留', async t => {

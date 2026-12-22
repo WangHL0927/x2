@@ -9,15 +9,17 @@ import { jobs } from '../shared/index.ts';
 import { metrics } from '../shared/index.ts';
 import type { ModelUsage } from '../ai/index.ts';
 import type { Page } from '../memory/index.ts';
-import { builtinProfile, curatorTools, loadCurator, loadEmbedding, loadTagger,
+import { builtinProfile, curatorTools, loadCurator, loadOrganizer, loadEmbedding, loadTagger,
   RunBudget, RunBudgetError, runBudgetReasons } from '../ai/index.ts';
 import { positiveInteger } from '../shared/index.ts';
 import type { ReviewFailure } from '../ai/index.ts';
 import { BuiltinInterrupted, builtinRunTimeMs, pageManifestColumns, startBuiltinRun, tagVocabulary, writeTags } from '../memory/index.ts';
 import {
-  claimTask, failTaskInternally, finishTaskRow, lockClaim, logTaskError, renewTask, rescheduleTask, taskPrincipal, TaskLeaseLost
+  claimOverviewVersions, claimTask, enqueueTask, failTaskInternally, finishTaskRow, lockClaim, logTaskError, renewTask, rescheduleTask, taskPrincipal, TaskLeaseLost
 } from '../tasks/index.ts';
 import type { Task } from '../tasks/index.ts';
+import { arrange, materialInput, readMaterial } from './organize.ts';
+import type { Arrangement, ArrangeOutcome } from './organize.ts';
 
 export const taskIntervalMs = 30_000;
 const renewMs = 120_000;
@@ -29,10 +31,11 @@ type Snapshot = Pick<Page, 'id' | 'kind' | 'title' | 'rev' | 'status' | 'updated
   headings: string[];
   body: string | null;
   tags_locked: boolean;
+  is_overview: boolean;
 };
 type Feedback = { id: string; note: string };
 type ModelOutput = { tags: string[] } | { title: string; body: string; tags: string[]; reason: string }
-  | { no_change: true; reason: string } | { retire: true; reason: string } | ReviewFailure;
+  | { no_change: true; reason: string } | { retire: true; reason: string } | ArrangeOutcome;
 
 const noChange = (reason: string) => ({ no_change: true as const, reason });
 
@@ -45,10 +48,13 @@ async function readTaskPages(client: PoolClient, task: Task) {
   return rows;
 }
 
+// A refresh rewrites single lines of an overview, so an edit to other lines does not invalidate it.
+const ignoresRevision = (task: Task) => task.kind === 'refresh_tags' || task.input.mode === 'refresh';
+
 function matches(task: Task, pages: Snapshot[], revs?: number[]) {
   const pinned = pages[0]?.kind === 'rule';
   return pages.length === task.page_ids.length && pages.every((page, index) =>
-    page.status === 'active' && (task.kind !== 'consolidate' || (page.kind === 'rule') === pinned)
+    page.status === 'active' && (task.kind !== 'consolidate' || (!page.is_overview && (page.kind === 'rule') === pinned))
       && (!revs || page.rev === revs[index]));
 }
 
@@ -96,7 +102,7 @@ async function prepareTask(db: Database, task: Task, budget?: RunBudget) {
     await lockReviewWrites(client);
     if (!await lockClaim(client, task)) return;
     const pages = await readTaskPages(client, task);
-    const readable = matches(task, pages, task.kind === 'refresh_tags' ? undefined : task.page_revs);
+    const readable = matches(task, pages, ignoresRevision(task) ? undefined : task.page_revs);
     const target = readable && task.kind === 'consolidate' ? await chooseTarget(client, task) : pages[0]?.id;
     const rights = await access(client, taskPrincipal(task));
     budget?.checkActive();
@@ -104,7 +110,9 @@ async function prepareTask(db: Database, task: Task, budget?: RunBudget) {
       await finishTaskRow(client, task, 'failed', { error: 'principal_unauthorized' });
       return;
     }
-    if (!readable || !target) {
+    const due = readable && (task.input.mode !== 'refresh' || await claimOverviewVersions(client, task));
+    const material = due && task.kind === 'organize' ? await readMaterial(client, task) : undefined;
+    if (!readable || !target || (task.kind === 'organize' && !material)) {
       await finishTaskRow(client, task, 'done', noChange('stale'));
       return;
     }
@@ -119,7 +127,7 @@ async function prepareTask(db: Database, task: Task, budget?: RunBudget) {
       return;
     }
     const previous_rejection = task.kind === 'consolidate' ? await previousRejection(client, task, rights.read_space_ids) : undefined;
-    if (await lockClaim(client, task)) return { pages, target, feedback, previous_rejection };
+    if (await lockClaim(client, task)) return { pages, target, feedback, previous_rejection, material };
   });
 }
 
@@ -152,7 +160,7 @@ async function publishTask(client: PoolClient, task: Task, snapshot: TaskSnapsho
     return;
   }
   const pages = await readTaskPages(client, task);
-  if (!matches(task, pages, snapshot.pages.map(page => page.rev))) {
+  if (!matches(task, pages, task.input.mode === 'refresh' ? undefined : snapshot.pages.map(page => page.rev))) {
     await finishTaskRow(client, task, 'done', noChange('stale'));
     return;
   }
@@ -173,6 +181,19 @@ async function publishTask(client: PoolClient, task: Task, snapshot: TaskSnapsho
     const saved = await writeTags(client, pages[0].id, outcome.tags,
       { reason: `task:${task.id}`, principal_type: 'user', principal_id: task.principal_id, channel: 'curate' }, { tags, tags_locked });
     await finishTaskRow(client, task, 'done', saved ? { tags: saved.tags } : noChange('tags_conflict'));
+    return;
+  }
+  if ('duplicates' in outcome) {
+    // Not settled: when the merge fails for a technical reason, a later scan may ask again, up to the attempt limit.
+    await finishTaskRow(client, task, 'done', { duplicates: outcome.duplicates.length });
+    for (const pageIds of outcome.duplicates) {
+      await enqueueTask(client, { tenantId: task.tenant_id, principalId: task.principal_id, kind: 'consolidate', pageIds });
+    }
+    return;
+  }
+  if ('plan' in outcome) {
+    await insertArrangement(client, task, outcome);
+    await finishTaskRow(client, task, 'done', null);
     return;
   }
   const retire = 'retire' in outcome;
@@ -197,6 +218,18 @@ async function publishTask(client: PoolClient, task: Task, snapshot: TaskSnapsho
     retire ? { reason } : { kind, title: outcome.title, body: outcome.body, tags: outcome.tags },
     JSON.stringify(evidence), task.principal_id, absorbed === null ? null : JSON.stringify(absorbed), task.id]);
   await finishTaskRow(client, task, 'done', null);
+}
+
+async function insertArrangement(client: PoolClient, task: Task, { plan, target, title, kind, reason }: Arrangement) {
+  const pageIds = new Set([...task.page_ids, ...(target ? [target.id] : []),
+    ...('entries' in plan ? plan.entries.map(entry => entry.page_id) : [])]);
+  await client.query(`
+    insert into draft (op, space_id, target_page_id, base_rev, proposed, evidence, principal_type, principal_id,
+      source_type, organize, task_id, channel)
+    values ('organize', $1, $2, $3, $4, $5::jsonb, 'user', $6, 'agent_inference', $7, $8, 'curate')`,
+  [task.space_id, target?.id ?? null, target?.rev ?? null, { kind, title },
+    JSON.stringify([...[...pageIds].map(id => ({ locator: `page:${id}` })), { locator: `task:${task.id}`, snippet: reason }]),
+    task.principal_id, plan, task.id]);
 }
 
 export async function executeTask(db: Database, task: Task, signal: AbortSignal,
@@ -224,8 +257,9 @@ async function runClaim(db: Database, task: Task, signal: AbortSignal,
   let stopHeartbeat: (() => void) | undefined;
   let snapshot: TaskSnapshot | undefined;
   try {
+    const organizer = kind === 'organize' && profile ? await loadOrganizer(profile) : undefined;
     const model = kind === 'refresh_tags' ? await loadTagger(db, task.tenant_id, 'task')
-      : profile ? await loadCurator(kind, profile) : { unavailable: 'ai_not_configured' } as const;
+      : organizer ?? (profile && kind !== 'organize' ? await loadCurator(kind, profile) : { unavailable: 'ai_not_configured' } as const);
     const tag_vocabulary = await tagVocabulary(db, task.space_id);
     if (signal.aborted) return;
     snapshot = await prepareTask(db, task, budget);
@@ -260,7 +294,8 @@ async function runClaim(db: Database, task: Task, signal: AbortSignal,
         ({ id, title, rev, chars, headings, tags, updated_at }));
       const targetId = snapshot.target;
       const target = pages.find(page => page.id === targetId)!;
-      const context = kind === 'consolidate'
+      const { material } = snapshot;
+      const context = material ? { mode: material.mode, ...materialInput(material) } : kind === 'consolidate'
         ? { target_page_id: targetId, pages, previous_rejection: snapshot.previous_rejection }
         : { page: target, instruction: task.input.instruction, feedback: snapshot.feedback };
       const embedding = await loadEmbedding(db, task.tenant_id);
@@ -273,23 +308,30 @@ async function runClaim(db: Database, task: Task, signal: AbortSignal,
           owner: { column: 'task_id', id: task.id },
           title: target.title,
           ai: model, embedding, runBudget: budget, channel: 'curate',
-          input: { ...context, tag_vocabulary, stage: kind }
+          input: { ...context, ...(!material && { tag_vocabulary }), stage: kind }
         });
       });
       if (!active) return;
       run = active;
       stopHeartbeat = active.startHeartbeat();
-      const end = curatorTools[kind];
-      const result = await active.stage(kind, model.prompt, {
-        spec: end.spec,
-        async parse(call) {
-          const data = end.parse(call);
-          if ('no_change' in data || 'retire' in data) return data;
-          const body = await active.submissionBody(data);
-          return { tags: data.tags, reason: data.reason, title: data.title ?? target.title, body };
-        }
-      });
-      output = 'error' in result ? result : result.data;
+      if (kind === 'organize') {
+        if (!material || !organizer || 'unavailable' in organizer) throw new Error('Organize material missing');
+        output = await arrange(active, organizer, material);
+      } else if ('prompt' in model) {
+        const end = curatorTools[kind];
+        const result = await active.stage(kind, model.prompt, {
+          spec: end.spec,
+          async parse(call) {
+            const data = end.parse(call);
+            if ('no_change' in data || 'retire' in data) return data;
+            const body = await active.submissionBody(data);
+            return { tags: data.tags, reason: data.reason, title: data.title ?? target.title, body };
+          }
+        });
+        output = 'error' in result ? result : result.data;
+      } else {
+        throw new Error('Curator prompt missing');
+      }
     }
     clearInterval(timer);
     await renewal;
