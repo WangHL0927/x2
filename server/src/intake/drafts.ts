@@ -57,7 +57,7 @@ export function isGenerated(draft: Draft) {
   return !!(draft.generated_from_draft_id || draft.task_id);
 }
 
-type ReviewDecision = Omit<Assessment, 'action' | 'merge' | 'model' | 'tags' | 'tag_model' | 'tags_expected'> & {
+type ReviewDecision = Omit<Assessment, 'action' | 'merge' | 'model' | 'tags' | 'tag_model' | 'tags_expected' | 'conflict_pages'> & {
   reviewer: PrincipalRef | null;
   target_page_title?: string;
   page_id?: string;
@@ -351,8 +351,27 @@ async function applyDraft(client: PoolClient, draft: Draft): Promise<Applied> {
   return { before, after, changed: true, unchangedBody: proposed.body === undefined ? body : undefined };
 }
 
+// A newly published draft outdates part of these pages. Report it on the revision the reviewer read and let
+// the usual feedback-driven correction fix them, at most once per page revision.
+async function correctConflicts(client: PoolClient, tenantId: string, draftId: string, published: PageState,
+  pages: NonNullable<Assessment['conflict_pages']>,
+  { principal_type, principal_id, channel }: { principal_type: string; principal_id: string; channel: Channel }) {
+  const { rows } = await client.query<{ id: string; page_id: string; rev: number }>(`
+    insert into feedback (page_id, rev, type, principal_type, principal_id, note, channel, session_key)
+    select p.id, p.rev, 'conflict', $2, $3, $4, $5, $6
+    from page p join jsonb_to_recordset($1::jsonb) as seen(id uuid, rev int) on seen.id = p.id and seen.rev = p.rev
+    where p.status = 'active' order by p.id
+    on conflict (page_id, dedup_key) do nothing returning id, page_id, rev`,
+  [JSON.stringify(pages), principal_type, principal_id,
+    `与新发布的 page:${published.id}（版本 ${published.rev}）冲突，请对照该页更正。`, channel, `draft:${draftId}`]);
+  for (const { id, page_id, rev } of rows) {
+    await enqueueTask(client, { tenantId, kind: 'correct', pageIds: [page_id], expectedRev: rev,
+      input: { feedback_ids: [id], auto: true } });
+  }
+}
+
 export async function decideDraft(client: PoolClient, rights: Access, draft: Draft,
-  { action, merge, tags, tag_model, tags_expected, ...note }: Assessment, reviewer: PrincipalRef, channel: Channel, overrule = false) {
+  { action, merge, tags, tag_model, tags_expected, conflict_pages, ...note }: Assessment, reviewer: PrincipalRef, channel: Channel, overrule = false) {
   if (action !== 'reject' || note.reviewer_type !== 'rule' || note.reason !== 'submitter_lost_write') {
     writableSpace(rights, draft.space_id);
   }
@@ -431,6 +450,11 @@ export async function decideDraft(client: PoolClient, rights: Access, draft: Dra
         await enqueueTask(client, { kind: 'refresh_tags', tenantId: rights.tenant_id, pageIds: [pageAfter.id] });
       }
     }
+    if (conflict_pages?.length && result.changed) {
+      const spaceId = revision?.target_space_id ?? draft.space_id;
+      await correctConflicts(client, rights.tenant_id, draft.id, pageAfter,
+        conflict_pages.filter(page => page.space_id === spaceId), attribution);
+    }
   }
 
   if (overrule) event = publicationError ? 'overrule_failed' : 'overrule';
@@ -449,7 +473,8 @@ export async function decideDraft(client: PoolClient, rights: Access, draft: Dra
         proposed = case when $4::text is null then proposed else proposed || jsonb_build_object('body', $4::text) end
       where id = $3`, [outcome, decision, id, body ?? null]);
     if (draft.task_id && outcome === 'rejected') {
-      if (publicationError === 'conflict' || (note.reviewer_type === 'rule' && note.reason === 'conflict')) {
+      // A page that changed since it was nominated for retirement needs new feedback, not another attempt.
+      if (draft.op !== 'delete' && (publicationError === 'conflict' || (note.reviewer_type === 'rule' && note.reason === 'conflict'))) {
         await requeueTask(client, draft.task_id);
       } else {
         await setDraftTaskCooldown(client, draft.task_id, decision.reason !== 'ai_failed');

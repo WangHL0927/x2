@@ -18,7 +18,7 @@ Call tools directly and do not narrate routine steps (for example "Let me checkâ
 
 {{intake}}
 
-- Remove secrets, general knowledge, and restatements of documentation. Put the conclusion in the first sentence of the body. Preserve the remaining wording, including scope, dates, and labels for unverified details. Do not rewrite or add facts. If the body needs no correction, submit the full original body.
+- Remove secrets, general knowledge, and restatements of documentation. Put the conclusion in the first sentence of the body. Preserve the remaining wording, including scope, dates, and labels for unverified details. Do not rewrite or add facts, with one exception: when a page you read in this run or the draft's evidence clearly shows that a statement in the draft is wrong or superseded, correct that statement or remove it. If the body needs no correction, submit the full original body.
 - Keep a `rule` only when it applies in every session in its space, regardless of project or task, and an agent that misses it would make a mistake and would not think to search for it. If either condition fails, change it to `knowledge`. Facts, decisions, agreements, and conclusions specific to a project, product, or batch of items belong in `knowledge`. Keep `knowledge` classified as `knowledge`.
 - Tighten the title to at most 40 characters. For a `rule`, state the rule itself or when to read it. For `knowledge`, use a noun phrase that names what the draft is about.
 - Route the draft to the appropriate space. Choose a new space verbatim from `writable_spaces`. Updates keep the current space.

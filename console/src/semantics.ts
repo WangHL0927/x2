@@ -65,6 +65,7 @@ export function semanticLabels(formatMessage: FormatMessage) {
       merge: { color: 'success', label: formatMessage({ id: 'replay.merge' }) },
       revise: { color: 'success', label: formatMessage({ id: 'replay.revise' }) },
       no_change: { color: 'default', label: formatMessage({ id: 'replay.noChange' }) },
+      retire: { color: 'warning', label: formatMessage({ id: 'replay.retire' }) },
       uncertain: { color: 'warning', label: formatMessage({ id: 'draft.aiUncertain' }) }
     },
     agent_state: {

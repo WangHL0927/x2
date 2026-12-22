@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 import { groupConsolidationCandidates, scanConsolidation } from '../src/upkeep/consolidate-scan.ts';
 import { runReviewBatch } from '../src/intake/review-worker.ts';
 import { executeTask, runTaskBatch } from '../src/upkeep/task-worker.ts';
 import { claimTask } from '../src/tasks/tasks.ts';
+import { lockReviewWrites } from '../src/shared/db.ts';
 import { embeddingVector } from './fixtures.ts';
-import { mockModels, retrievalFixture, toolMessage, toolReply, verdict } from './retrieval-fixtures.ts';
+import { createDraft, mockModels, retrievalFixture, toolMessage, toolReply, verdict } from './retrieval-fixtures.ts';
 
 const signal = () => new AbortController().signal;
 const beforeScan = new Date('2026-11-20T00:00:00Z');
@@ -821,4 +823,207 @@ test('review links follow the latest correction in the same space and never expo
     ...(await f.mcp('query', {})).hits]) {
     assert.equal('latest_correction' in item, false);
   }
+});
+
+const calls = (...items: [string, object][]) => Response.json({ choices: [{ message: { content: null,
+  tool_calls: items.map(([name, args], index) => toolMessage(name, JSON.stringify(args), `call-${index}`).tool_calls[0]) } }],
+usage: { prompt_tokens: 37 } });
+
+test('草稿推翻旧页时照常发布，只修正读过、同空间且版本未变的旧页，修正稿不再触发修正', async t => {
+  for (const outcome of ['approve', 'revise', 'merge'] as const) {
+    await t.test(outcome, async t => {
+      const f = await retrievalFixture(t);
+      await configure(f);
+      const outdated = await f.seed('Outdated limit', { body: 'The limit is 20.' });
+      const unread = await f.seed('Unread marker', { body: 'Never opened' });
+      const moved = await f.seed('Moved limit', { body: 'The limit is 21.' });
+      const archived = await f.seed('Archived limit', { body: 'The limit is 22.', status: 'archived' });
+      const elsewhere = await f.seed('Other space limit', { body: 'The limit is 23.', space: f.destination });
+      const target = await f.seed('Limits', { body: 'Limits by station.' });
+      let current = 'The limit is 25.';
+      let conflicts = [outdated, unread, moved, archived, elsewhere];
+      let correctionReview = false;
+      mockModels(t, async ({ context, messages }) => {
+        if (context?.stage === 'correct') return { body: current, tags: ['limit'], reason: 'The newer page prevails' };
+        if (context?.stage === 'revise' || context?.stage === 'merge') return { body: current, tags: ['limit'] };
+        if (context?.stage !== 'review') return;
+        if (outcome === 'merge' && context.draft.op === 'create') {
+          return verdict({ outcome: 'merge', target_page_id: target });
+        }
+        if (messages?.at(-1)?.role === 'user') {
+          return calls(['query', { q: 'Unread marker' }],
+            ...conflicts.filter(id => id !== unread).map(id => ['read', { id }] as [string, object]));
+        }
+        if (!correctionReview) await f.db.query('update page set rev = 2 where id = $1 and rev = 1', [moved]);
+        return verdict({ outcome: outcome === 'revise' && !correctionReview ? 'revise' : 'approve', conflicts_with: conflicts });
+      });
+      const publish = async (title: string) => {
+        const submitted = outcome === 'revise' ? `${current} The relay is blue.` : current;
+        const { draft_id } = await f.result('draft/submit', createDraft(title, ['limit'], submitted), f.agentKey);
+        await runReviewBatch(f.db, {});
+        if (outcome === 'merge') await runReviewBatch(f.db, {});
+        const draft = await f.result('draft/get', { id: draft_id });
+        return (outcome === 'merge' ? await f.result('draft/get', { id: draft.followup_draft.id }) : draft) as
+          { state: string; page_id: string };
+      };
+      const corrections = () => f.db.query<{ id: string; page_ids: string[]; feedback: number }>(`
+        select id, page_ids, jsonb_array_length(input->'feedback_ids') as feedback from task where kind = 'correct'`);
+      const reports = () => f.db.query("select page_id from feedback where type = 'conflict'");
+
+      const first = await publish('Current limit');
+      assert.equal(first.state, 'approved');
+      assert.equal((await f.result('page/get', { id: first.page_id })).body, current);
+      assert.deepEqual(await reports(), [{ page_id: outdated }]);
+      const [task] = await corrections();
+      assert.deepEqual([task.page_ids, task.feedback], [[outdated], 1]);
+
+      // A second conflict on the same revision joins the queued correction.
+      conflicts = [outdated];
+      current = 'The limit is 26.';
+      await publish('Second limit');
+      assert.deepEqual(await corrections(), [{ ...task, feedback: 2 }]);
+
+      correctionReview = true;
+      conflicts = [first.page_id];
+      await runTaskBatch(f.db, {}, signal(), beforeScan);
+      await runReviewBatch(f.db, {});
+      const { draft } = await f.taskItem(task.id);
+      assert.equal(draft.state, 'rejected');
+      assert.equal((await f.result('page/get', { id: outdated })).rev, 1);
+      assert.equal((await corrections()).length, 1);
+      assert.equal((await reports()).length, 2);
+    });
+  }
+});
+
+test('拿不准、重复、只改标题、降级或指向自身的冲突不触发修正', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const other = await f.seed('Other page', { body: 'Another claim' });
+  const page = await f.seed('Edited page', { body: 'A claim' });
+  let next = verdict();
+  mockModels(t, ({ context, messages }) => {
+    if (context?.stage !== 'review') return;
+    return messages?.at(-1)?.role === 'user' ? calls(['read', { id: other }], ['read', { id: page }]) : next;
+  });
+  const update = (base_rev: number, proposed: object) =>
+    ({ op: 'update', space: 'team:retrieval-tests', target_page_id: page, base_rev, proposed });
+  for (const [payload, extra, state] of [
+    [createDraft('Unsure'), { outcome: 'uncertain', conflicts_with: [other] }, 'rejected'],
+    [createDraft('Duplicate'), { duplicate_of: other, conflicts_with: [other] }, 'rejected'],
+    [update(1, { title: 'Renamed page' }), { conflicts_with: [other] }, 'approved'],
+    [update(2, { body: 'A new claim' }), { conflicts_with: [page] }, 'approved']
+  ] as const) {
+    next = verdict(extra);
+    const { draft_id } = await f.result('draft/submit', payload, f.agentKey);
+    await runReviewBatch(f.db, {});
+    assert.equal((await f.result('draft/get', { id: draft_id })).state, state);
+  }
+  const pin = await f.seed('Unrecalled pin', { body: 'A pinned claim', kind: 'rule' });
+  const now = new Date('2026-11-20T19:00:00Z');
+  await f.db.query("update page set updated_at = $1::timestamptz - interval '91 days' where id = $2", [now, pin]);
+  await scanConsolidation(f.db, {}, now, async () => assert.fail('Unexpected scan failure'), signal());
+  next = verdict({ conflicts_with: [other] });
+  await runReviewBatch(f.db, {});
+  assert.deepEqual(await f.db.query('select d.state, p.kind from draft d join page p on p.id = d.target_page_id where p.id = $1', [pin]),
+    [{ state: 'approved', kind: 'knowledge' }]);
+  assert.deepEqual(await f.db.query("select id from feedback union all select id from task where kind = 'correct'"), []);
+});
+
+test('发布事务失败时，页面、反馈、任务和裁决一起回滚', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const other = await f.seed('Outdated page', { body: 'An old claim' });
+  mockModels(t, ({ context, messages }) => context?.stage !== 'review' ? undefined
+    : messages?.at(-1)?.role === 'user' ? toolReply('read', { id: other }) : verdict({ conflicts_with: [other] }));
+  await f.db.query(`create function refuse_task() returns trigger language plpgsql as
+    $$ begin raise exception 'task insert refused'; end $$`);
+  await f.db.query("create trigger refuse_task before insert on task for each row when (new.kind = 'correct') execute function refuse_task()");
+  const { draft_id } = await f.result('draft/submit', createDraft('New page'), f.agentKey);
+  await assert.rejects(runReviewBatch(f.db, {}), /task insert refused/);
+  assert.deepEqual(await f.db.one(`
+    select state, decision, (select count(*)::int from page where title = 'New page') as pages,
+      (select count(*)::int from feedback) as reports, (select count(*)::int from task) as tasks from draft where id = $1`, [draft_id]),
+  { state: 'pending', decision: null, pages: 0, reports: 0, tasks: 0 });
+});
+
+test('修正任务建议删除整页时，须引用另一页原文才能删除，版本变化后不重试', async t => {
+  const f = await retrievalFixture(t);
+  await configure(f);
+  const retired = 'The relay was retired on 2026-12-01.';
+  const reason = 'The whole page is obsolete';
+  const note = 'The relay is gone';
+  const proof = await f.seed('Relay retirement', { body: retired });
+  const foreign = await f.seed('Relay retirement elsewhere', { body: retired, space: f.destination });
+  let finish: (page: string) => object | Promise<object> = () => verdict();
+  mockModels(t, ({ context, messages }) => {
+    if (context?.stage === 'correct') return { retire: true, reason };
+    if (context?.stage !== 'review') return;
+    return messages?.at(-1)?.role === 'user' ? calls(['read', { id: proof }], ['read', { id: foreign }], ['read', { id: context.target.id }])
+      : finish(context.target.id);
+  });
+  const obsolete = (ref: string, quote: string) => verdict({ basis: 'obsolete', grounds: [{ ref, quote }] });
+  for (const [name, answer, status] of [
+    ['feedback', () => obsolete('evidence:1', note), 'active'],
+    ['own reason', () => obsolete('evidence:2', reason), 'active'],
+    ['itself', (page: string) => obsolete(`page:${page}`, 'relay steps'), 'active'],
+    ['another space', () => obsolete(`page:${foreign}`, retired), 'active'],
+    ['unused', () => verdict({ basis: 'unused' }), 'active'],
+    ['conflict', () => ({ ...obsolete(`page:${proof}`, retired), conflicts_with: [proof] }), 'active'],
+    ['another page', () => obsolete(`page:${proof}`, retired), 'deleted']
+  ] as const) {
+    finish = answer;
+    const page = await f.seed(`Relay ${name}`, { body: 'The relay steps', kind: 'fragment' });
+    const report = (session_id: string) => f.mcp('feedback', { session_id, items: [{ page_id: page, rev: 1, type: 'stale', note }] });
+    const found = async () => (await f.mcp('query', { q: `Relay ${name}` })).hits.some((hit: { id: string }) => hit.id === page);
+    // A query counts as a recall, which alone would block the `unused` case.
+    if (status === 'deleted') assert.equal(await found(), true);
+    await report('first');
+    await runTaskBatch(f.db, {}, signal(), beforeScan);
+    await runReviewBatch(f.db, {});
+    const draft = await f.db.one<{ op: string; state: string }>('select op, state from draft where target_page_id = $1', [page]);
+    assert.deepEqual(draft, { op: 'delete', state: status === 'deleted' ? 'approved' : 'rejected' }, name);
+    assert.equal((await f.db.one('select status from page where id = $1', [page]))?.status, status, name);
+    if (status === 'deleted') assert.equal(await found(), false);
+    if (status === 'active') await report('second');
+    assert.equal((await f.db.query('select id from task where page_ids = array[$1::uuid]', [page])).length, 1, name);
+    await f.db.query("update page set status = 'archived' where id = $1 and status = 'active'", [page]);
+  }
+
+  const page = await f.seed('Relay changed', { body: 'The relay steps' });
+  const { id } = await f.createTask({ kind: 'correct', page_ids: [page], instruction: 'Remove the page if it no longer holds' });
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  finish = async () => {
+    await f.db.query('update page set rev = 2 where id = $1', [page]);
+    return obsolete(`page:${proof}`, retired);
+  };
+  await runReviewBatch(f.db, {});
+  const task = await f.taskItem(id);
+  assert.deepEqual([task.state, task.draft.state, task.draft.reason], ['done', 'rejected', 'conflict']);
+
+  // Holding the review lock lets the quoted page change after the quote was checked but before publication.
+  const kept = await f.seed('Relay kept', { body: 'The relay steps' });
+  await f.createTask({ kind: 'correct', page_ids: [kept], instruction: 'Remove the page if it no longer holds' });
+  await runTaskBatch(f.db, {}, signal(), beforeScan);
+  let change: Promise<void> | undefined;
+  finish = async () => {
+    const locked = Promise.withResolvers<void>();
+    change = f.db.tx(async tx => {
+      await lockReviewWrites(tx);
+      await tx.query("update page set rev = rev + 1, body = 'The relay is back in service.' where id = $1", [proof]);
+      locked.resolve();
+      const { rows: [{ pid }] } = await tx.query('select pg_backend_pid() as pid');
+      for (let attempt = 0; attempt < 200; attempt++) {
+        if (await f.db.one('select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) limit 1', [pid])) return;
+        await setTimeout(10);
+      }
+      assert.fail('Publication did not wait for the review lock');
+    });
+    await locked.promise;
+    return obsolete(`page:${proof}`, retired);
+  };
+  await runReviewBatch(f.db, {});
+  await change;
+  assert.deepEqual(await f.db.one(`select d.state, d.review_error, p.status from draft d join page p on p.id = d.target_page_id
+    where p.id = $1`, [kept]), { state: 'pending', review_error: 'delete_coverage_stale', status: 'active' });
 });
