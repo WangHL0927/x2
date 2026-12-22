@@ -829,7 +829,7 @@ const calls = (...items: [string, object][]) => Response.json({ choices: [{ mess
   tool_calls: items.map(([name, args], index) => toolMessage(name, JSON.stringify(args), `call-${index}`).tool_calls[0]) } }],
 usage: { prompt_tokens: 37 } });
 
-test('草稿推翻旧页时照常发布，只修正读过、同空间且版本未变的旧页，修正稿不再触发修正', async t => {
+test('草稿推翻旧页时照常发布，只修正读过、同空间且版本未变的旧页，修正稿带冲突也发布但不再触发修正', async t => {
   for (const outcome of ['approve', 'revise', 'merge'] as const) {
     await t.test(outcome, async t => {
       const f = await retrievalFixture(t);
@@ -844,7 +844,7 @@ test('草稿推翻旧页时照常发布，只修正读过、同空间且版本�
       let conflicts = [outdated, unread, moved, archived, elsewhere];
       let correctionReview = false;
       mockModels(t, async ({ context, messages }) => {
-        if (context?.stage === 'correct') return { body: current, tags: ['limit'], reason: 'The newer page prevails' };
+        if (context?.stage === 'correct') return { body: outcome === 'revise' ? `${current} The relay is blue.` : current, tags: ['limit'], reason: 'The newer page prevails' };
         if (context?.stage === 'revise' || context?.stage === 'merge') return { body: current, tags: ['limit'] };
         if (context?.stage !== 'review') return;
         if (outcome === 'merge' && context.draft.op === 'create') {
@@ -855,7 +855,7 @@ test('草稿推翻旧页时照常发布，只修正读过、同空间且版本�
             ...conflicts.filter(id => id !== unread).map(id => ['read', { id }] as [string, object]));
         }
         if (!correctionReview) await f.db.query('update page set rev = 2 where id = $1 and rev = 1', [moved]);
-        return verdict({ outcome: outcome === 'revise' && !correctionReview ? 'revise' : 'approve', conflicts_with: conflicts });
+        return verdict({ outcome: outcome === 'revise' ? 'revise' : 'approve', conflicts_with: conflicts });
       });
       const publish = async (title: string) => {
         const submitted = outcome === 'revise' ? `${current} The relay is blue.` : current;
@@ -868,7 +868,7 @@ test('草稿推翻旧页时照常发布，只修正读过、同空间且版本�
       };
       const corrections = () => f.db.query<{ id: string; page_ids: string[]; feedback: number }>(`
         select id, page_ids, jsonb_array_length(input->'feedback_ids') as feedback from task where kind = 'correct'`);
-      const reports = () => f.db.query("select page_id from feedback where type = 'conflict'");
+      const reports = () => f.db.query<{ page_id: string }>("select page_id from feedback where type = 'conflict'");
 
       const first = await publish('Current limit');
       assert.equal(first.state, 'approved');
@@ -888,10 +888,11 @@ test('草稿推翻旧页时照常发布，只修正读过、同空间且版本�
       await runTaskBatch(f.db, {}, signal(), beforeScan);
       await runReviewBatch(f.db, {});
       const { draft } = await f.taskItem(task.id);
-      assert.equal(draft.state, 'rejected');
-      assert.equal((await f.result('page/get', { id: outdated })).rev, 1);
+      assert.equal(draft.state, 'approved');
+      assert.equal((await f.result('page/get', { id: outdated })).body, current);
+      // The correction reports the other page without queueing another correction.
+      assert.deepEqual((await reports()).map(({ page_id }) => page_id).sort(), [outdated, outdated, first.page_id].sort());
       assert.equal((await corrections()).length, 1);
-      assert.equal((await reports()).length, 2);
     });
   }
 });

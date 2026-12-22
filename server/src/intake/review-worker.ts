@@ -212,8 +212,7 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
       return { ...note, action: 'reject', reason: `删除依据不明确，未删除。${data.reason}` };
     }
   }
-  // Task drafts keep rejecting conflicts: a correction that could trigger another correction might never settle.
-  const publishConflicts = !draft.task_id && draft.op !== 'delete';
+  const publishConflicts = !group && draft.op !== 'delete';
   const classified = reviewAssessment(data, new Set(review.seen.keys()), ai.model, ai.prompt_version, !!group, publishConflicts);
   if ('error' in classified) return classified;
   const assessment: Assessment = {
