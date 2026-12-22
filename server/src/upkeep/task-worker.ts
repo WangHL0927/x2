@@ -32,7 +32,7 @@ type Snapshot = Pick<Page, 'id' | 'kind' | 'title' | 'rev' | 'status' | 'updated
 };
 type Feedback = { id: string; note: string };
 type ModelOutput = { tags: string[] } | { title: string; body: string; tags: string[]; reason: string }
-  | { no_change: true; reason: string } | ReviewFailure;
+  | { no_change: true; reason: string } | { retire: true; reason: string } | ReviewFailure;
 
 const noChange = (reason: string) => ({ no_change: true as const, reason });
 
@@ -168,16 +168,17 @@ async function publishTask(client: PoolClient, task: Task, snapshot: TaskSnapsho
     await finishTaskRow(client, task, 'done', outcome, true);
     return;
   }
-  if (task.kind === 'refresh_tags') {
+  if (task.kind === 'refresh_tags' && 'tags' in outcome) {
     const { tags, tags_locked } = snapshot.pages[0];
     const saved = await writeTags(client, pages[0].id, outcome.tags,
       { reason: `task:${task.id}`, principal_type: 'user', principal_id: task.principal_id, channel: 'curate' }, { tags, tags_locked });
     await finishTaskRow(client, task, 'done', saved ? { tags: saved.tags } : noChange('tags_conflict'));
     return;
   }
-  if (!('body' in outcome)) throw new Error('Task response did not include draft content');
+  const retire = 'retire' in outcome;
+  if (!retire && !('body' in outcome)) throw new Error('Task response did not include draft content');
   const target = pages.find(page => page.id === snapshot.target)!;
-  const { title, body, tags, reason } = outcome;
+  const { reason } = outcome;
   const kind = target.kind === 'rule' ? 'rule'
     : task.kind === 'consolidate' ? 'knowledge' : target.kind === 'fragment' ? undefined : target.kind;
   const evidence = [
@@ -192,7 +193,8 @@ async function publishTask(client: PoolClient, task: Task, snapshot: TaskSnapsho
     insert into draft (op, space_id, target_page_id, base_rev, proposed, evidence, principal_type, principal_id,
       source_type, absorbed, task_id, channel)
     values ($1, $2, $3, $4, $5, $6::jsonb, 'user', $7, 'agent_inference', $8::jsonb, $9, 'curate')`,
-  [task.kind === 'consolidate' ? 'consolidate' : 'update', task.space_id, target.id, target.rev, { kind, title, body, tags },
+  [retire ? 'delete' : task.kind === 'consolidate' ? 'consolidate' : 'update', task.space_id, target.id, target.rev,
+    retire ? { reason } : { kind, title: outcome.title, body: outcome.body, tags: outcome.tags },
     JSON.stringify(evidence), task.principal_id, absorbed === null ? null : JSON.stringify(absorbed), task.id]);
   await finishTaskRow(client, task, 'done', null);
 }
@@ -282,7 +284,7 @@ async function runClaim(db: Database, task: Task, signal: AbortSignal,
         spec: end.spec,
         async parse(call) {
           const data = end.parse(call);
-          if ('no_change' in data) return data;
+          if ('no_change' in data || 'retire' in data) return data;
           const body = await active.submissionBody(data);
           return { tags: data.tags, reason: data.reason, title: data.title ?? target.title, body };
         }

@@ -48,6 +48,8 @@ export type Assessment = {
   grounds?: ReviewVerdict['grounds'];
   result_id?: string | null;
   conflicts_with?: string[];
+  // Pages this draft outdates, at the revision the reviewer read. Used at publication, not persisted in the decision.
+  conflict_pages?: { id: string; rev: number; space_id: string }[];
   context_space_ids?: string[];
   failure?: { category: ReviewError };
 };
@@ -87,14 +89,14 @@ type CuratorStage = 'consolidate' | 'correct';
 type BuiltinStage = Stage | CuratorStage;
 
 export function reviewAssessment(verdict: ReviewVerdict, allowed: ReadonlySet<string>,
-  model: string, prompt_version: string, consolidate: boolean): Assessment | ReviewFailure {
+  model: string, prompt_version: string, consolidate: boolean, publishConflicts: boolean): Assessment | ReviewFailure {
   const { outcome, target_page_id, tags, basis: _basis, grounds: _grounds, result_id: _result, ...details } = verdict;
   const merging = outcome === 'merge' || outcome === 'supersede';
   const references = [...details.conflicts_with, details.duplicate_of, target_page_id];
   if ((merging && !target_page_id && !consolidate) || references.some(id => id && !allowed.has(id))) {
     return { error: 'ai_invalid_references', model, prompt_version };
   }
-  const clear = !details.conflicts_with.length && !details.duplicate_of;
+  const clear = !details.duplicate_of && (publishConflicts || !details.conflicts_with.length);
   // A consolidation publishes only on a clear approval; anything else is rejected without human review.
   const action = consolidate ? (clear && outcome === 'approve' ? 'approve' : 'reject')
     : clear && merging ? 'merge'
@@ -327,6 +329,7 @@ const contentFields = {
   reason: taskReason
 };
 const noTaskChange = z.strictObject({ no_change: z.literal(true), reason: taskReason });
+const retirePage = z.strictObject({ retire: z.literal(true), reason: taskReason });
 
 function curatorResult<T extends z.ZodType>(title: T) {
   return z.union([noTaskChange, ...bodyVariants({ ...contentFields, title })]);
@@ -334,7 +337,7 @@ function curatorResult<T extends z.ZodType>(title: T) {
 
 export const curatorTools = {
   consolidate: endTool('submit_consolidation', curatorResult(taskTitle)),
-  correct: endTool('submit_correction', curatorResult(taskTitle.optional()))
+  correct: endTool('submit_correction', z.union([retirePage, curatorResult(taskTitle.optional())]))
 };
 
 export async function loadCurator(kind: CuratorStage, profile: BuiltinProfile):

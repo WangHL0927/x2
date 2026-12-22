@@ -56,7 +56,8 @@ function normalizeQuote(text: string) {
   return text.replace(/\s+/gu, ' ').trim();
 }
 
-async function validGrounds(db: Database, draft: Candidate, readPages: Map<string, {
+async function validGrounds(query: (sql: string, params: unknown[]) => Promise<{ body: string }[]>,
+  draft: Pick<Candidate, 'evidence'>, readPages: Map<string, {
   id: string; rev: number; space_id: string
 }>, grounds: ReviewVerdict['grounds']) {
   if (!grounds?.length) return false;
@@ -68,9 +69,9 @@ async function validGrounds(db: Database, draft: Candidate, readPages: Map<strin
     if (ref.startsWith('page:')) {
       const page = readPages.get(ref.slice(5).toLowerCase());
       if (page) {
-        body = (await db.one<{ body: string }>(`
+        body = (await query(`
           select body from page where id = $1 and rev = $2 and space_id = $3 and status <> 'deleted'`,
-        [page.id, page.rev, page.space_id]))?.body;
+        [page.id, page.rev, page.space_id]))[0]?.body;
       }
     }
     if (!body || !normalizeQuote(body).includes(normalized)) return false;
@@ -176,7 +177,7 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
   }
   const { data } = verdict;
   const grounds = data.basis === 'obsolete' ? data.grounds : undefined;
-  if (data.basis === 'obsolete' && !await validGrounds(db, draft, review.readPages, grounds)) {
+  if (data.basis === 'obsolete' && !await validGrounds(db.query, draft, review.readPages, grounds)) {
     return { error: 'ai_invalid_references', model: ai.model, prompt_version: ai.prompt_version };
   }
   const deletionFields = draft.op === 'delete' ? { basis: data.basis, grounds, result_id: data.result_id } : {};
@@ -199,15 +200,28 @@ async function assess(db: Database, principal: Principal, rights: Access, draft:
       return { ...note, action: 'reject', reason: coverageRejection(checked),
         context_space_ids: [...new Set([...note.context_space_ids, ...checked.space_ids])] };
     }
-    const allowedBasis = data.basis === 'obsolete' || (data.basis === 'unused' && draft.channel === 'curate');
+    // A task's own evidence restates the feedback that prompted it, so retiring a page needs a quote from another page.
+    // That page must share the space: the task's reason names it, and everyone who can read the space sees the reason.
+    const citesOtherPage = !!grounds?.some(({ ref }) => {
+      const page = ref.startsWith('page:') ? review.readPages.get(ref.slice(5).toLowerCase()) : undefined;
+      return page && page.id !== draft.target_page_id && page.space_id === draft.space_id;
+    });
+    const allowedBasis = draft.task_id ? data.basis === 'obsolete' && citesOtherPage
+      : data.basis === 'obsolete' || (data.basis === 'unused' && draft.channel === 'curate');
     if (data.outcome !== 'approve' || !allowedBasis || data.duplicate_of) {
       return { ...note, action: 'reject', reason: `删除依据不明确，未删除。${data.reason}` };
     }
   }
-  const classified = reviewAssessment(data, new Set(review.seen.keys()), ai.model, ai.prompt_version, !!group);
+  // Task drafts keep rejecting conflicts: a correction that could trigger another correction might never settle.
+  const publishConflicts = !draft.task_id && draft.op !== 'delete';
+  const classified = reviewAssessment(data, new Set(review.seen.keys()), ai.model, ai.prompt_version, !!group, publishConflicts);
   if ('error' in classified) return classified;
   const assessment: Assessment = {
-    ...classified, ...deletionFields, context_space_ids: contextSpaces(), tags_expected: draft.tags_expected ?? undefined
+    ...classified, ...deletionFields, context_space_ids: contextSpaces(), tags_expected: draft.tags_expected ?? undefined,
+    // Retitling or demoting a page says nothing new about the pages it conflicts with.
+    ...(publishConflicts && body !== undefined && {
+      conflict_pages: data.conflicts_with.flatMap(id => review.readPages.get(id) ?? [])
+    })
   };
   if (group) return assessment;
   if (!allowMerge && (assessment.model_outcome === 'merge' || assessment.model_outcome === 'supersede')) {
@@ -336,7 +350,7 @@ function publishAssessment(db: Database, principal: Principal, id: string, attem
   return db.tx(async tx => {
     await lockReviewWrites(tx);
     const currentRights = await access(tx, principal);
-    const { rows: [current] } = await tx.query<Draft>(
+    const { rows: [current] } = await tx.query<Draft & Pick<Candidate, 'evidence'>>(
       `select d.* from draft d join space s on s.id = d.space_id
         where d.id = $1 and d.state = 'pending' and s.tenant_id = $2 for update of d`, [id, principal.tenant_id]);
     if (signal.aborted) return;
@@ -382,13 +396,21 @@ function publishAssessment(db: Database, principal: Principal, id: string, attem
       }
     } else {
       decision = assessment;
-      if (current.op === 'delete' && decision.action === 'approve' && decision.basis === 'covered') {
-        const coverage = review && decision.result_id
-          && approvedCoverage(await coverageForVerdict(tx, review.runId, decision.result_id));
-        const reason = coverage && current.target_page_id && current.base_rev !== null
-          ? await currentCoverageReason(tx, currentRights, {
-            ...current, target_page_id: current.target_page_id, base_rev: current.base_rev
-          }, coverage) : undefined;
+      if (current.op === 'delete' && decision.action === 'approve'
+          && (decision.basis === 'covered' || decision.basis === 'obsolete')) {
+        let reason: string | undefined;
+        if (decision.basis === 'obsolete') {
+          const query = async (sql: string, params: unknown[]) => (await tx.query<{ body: string }>(sql, params)).rows;
+          if (review && await validGrounds(query, current, review.readPages, decision.grounds)) reason = decision.reason;
+        } else {
+          const coverage = review && decision.result_id
+            && approvedCoverage(await coverageForVerdict(tx, review.runId, decision.result_id));
+          if (coverage && current.target_page_id && current.base_rev !== null) {
+            reason = await currentCoverageReason(tx, currentRights, {
+              ...current, target_page_id: current.target_page_id, base_rev: current.base_rev
+            }, coverage);
+          }
+        }
         if (reason) decision = { ...decision, reason };
         else {
           // 取证后依据变了：留在 pending 退避重审，不当场裁决。

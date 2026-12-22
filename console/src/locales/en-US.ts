@@ -200,7 +200,7 @@ export default {
   'draft.conflictsWith': 'Conflicts with',
   'draft.reviewContextNotVisible':
     'The space cited in the review is not visible. The reason is hidden.',
-  'draft.deleteCoverageStale': 'Evidence that the content is covered elsewhere has changed',
+  'draft.deleteCoverageStale': 'Evidence supporting the deletion has changed',
   'draft.spaceNotFound': 'Memory space does not exist',
   'draft.targetNotFound': 'The target page does not exist or was deleted',
   'draft.opMismatch': 'The proposed content does not match the operation',
@@ -309,6 +309,7 @@ export default {
   'replay.merge': 'Merged',
   'replay.revise': 'Revised',
   'replay.noChange': 'No changes',
+  'replay.retire': 'Removal proposed',
   'replay.failedAttempt': 'Attempt {attempt} failed: {reason}',
   'replay.retryAt': 'Next retry at {time}',
   'replay.retriedAt': 'Next attempt started at {time}',

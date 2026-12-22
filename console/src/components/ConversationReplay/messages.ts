@@ -26,7 +26,7 @@ type ToolResult = Partial<Page> & {
   error?: ErrorObject
 }
 
-type Outcome = 'approve' | 'reject' | 'merge' | 'revise' | 'no_change' | 'uncertain'
+type Outcome = 'approve' | 'reject' | 'merge' | 'revise' | 'no_change' | 'retire' | 'uncertain'
 type Conclusion = {
   outcome?: Outcome | 'pending' | 'queued_human'
   modelOutcome?: Outcome
@@ -49,6 +49,7 @@ type CallArguments = {
   offset?: number
   outcome?: string
   no_change?: boolean
+  retire?: boolean
   reason?: string
   duplicate_of?: string
   conflicts_with?: string[]
@@ -75,10 +76,11 @@ function parse<T>(text: string | null | undefined): T | undefined {
 
 function outcomeOf(
   call: string,
-  args: { outcome?: string; no_change?: boolean }
+  args: { outcome?: string; no_change?: boolean; retire?: boolean }
 ): Outcome | undefined {
   if (call === 'submit_consolidation' || call === 'submit_correction') {
     if (args.no_change) return 'no_change'
+    if (args.retire) return 'retire'
     return call === 'submit_consolidation' ? 'merge' : 'revise'
   }
   if (call === 'submit_revision') return 'revise'
