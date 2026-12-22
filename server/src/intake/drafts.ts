@@ -352,8 +352,9 @@ async function applyDraft(client: PoolClient, draft: Draft): Promise<Applied> {
 }
 
 // A newly published draft outdates part of these pages. Report it on the revision the reviewer read and let
-// the usual feedback-driven correction fix them, at most once per page revision.
-async function correctConflicts(client: PoolClient, tenantId: string, draftId: string, published: PageState,
+// the usual feedback-driven correction fix them, at most once per page revision. A correction only reports:
+// if it could trigger another one, two pages might keep rewriting each other.
+async function reportConflicts(client: PoolClient, tenantId: string, draft: Draft, published: PageState,
   pages: NonNullable<Assessment['conflict_pages']>,
   { principal_type, principal_id, channel }: { principal_type: string; principal_id: string; channel: Channel }) {
   const { rows } = await client.query<{ id: string; page_id: string; rev: number }>(`
@@ -363,7 +364,8 @@ async function correctConflicts(client: PoolClient, tenantId: string, draftId: s
     where p.status = 'active' order by p.id
     on conflict (page_id, dedup_key) do nothing returning id, page_id, rev`,
   [JSON.stringify(pages), principal_type, principal_id,
-    `与新发布的 page:${published.id}（版本 ${published.rev}）冲突，请对照该页更正。`, channel, `draft:${draftId}`]);
+    `与新发布的 page:${published.id}（版本 ${published.rev}）冲突，请对照该页更正。`, channel, `draft:${draft.id}`]);
+  if (draft.task_id) return;
   for (const { id, page_id, rev } of rows) {
     await enqueueTask(client, { tenantId, kind: 'correct', pageIds: [page_id], expectedRev: rev,
       input: { feedback_ids: [id], auto: true } });
@@ -452,7 +454,7 @@ export async function decideDraft(client: PoolClient, rights: Access, draft: Dra
     }
     if (conflict_pages?.length && result.changed) {
       const spaceId = revision?.target_space_id ?? draft.space_id;
-      await correctConflicts(client, rights.tenant_id, draft.id, pageAfter,
+      await reportConflicts(client, rights.tenant_id, draft, pageAfter,
         conflict_pages.filter(page => page.space_id === spaceId), attribution);
     }
   }
