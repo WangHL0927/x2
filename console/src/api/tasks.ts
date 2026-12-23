@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { post } from './client'
-import type { TaskKind } from './types'
+import type { CreatableTaskKind } from './types'
 
 export function useTaskCreation() {
   const client = useQueryClient()
@@ -10,7 +10,7 @@ export function useTaskCreation() {
       page_ids,
       instruction
     }: {
-      kind: TaskKind
+      kind: CreatableTaskKind
       page_ids: string[]
       instruction?: string
     }) =>

@@ -62,6 +62,8 @@ export type Page = Content &
     status: PageStatus
     review?: PageReview
     latest_correction?: Correction | null
+    overview?: Pick<Hit, 'id' | 'title'>
+    stale_details?: Pick<Hit, 'id' | 'title'>[]
     superseded_by?: { id: string; status: PageStatus; title?: string }
     updated_at: string
     recalls_30d: number

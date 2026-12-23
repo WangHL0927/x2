@@ -13,6 +13,6 @@ export type { Kind, ProposedKind } from './inputs.ts';
 export { modelTags, normalizeTags, tagLimit, textKey } from './keys.ts';
 export { productName } from './product.ts';
 export { done, emptyResult } from './http.ts';
-export { bodyTask, draftAttention, draftOpen, expiredTaskRun, hasNegativeFeedback, indexFailed, needsReview, openDraftPages, pageReviewState, qualityTypes, readyTasks, taskOpen, visibleReviewContext } from './sql.ts';
+export { bodyTask, draftAttention, draftOpen, expiredTaskRun, hasNegativeFeedback, indexFailed, isOverview, needsReview, openDraftPages, pageReviewState, qualityTypes, readyTasks, staleDetail, taskOpen, unarrangedPage, visibleReviewContext } from './sql.ts';
 export { feedbackAttribution, mcpSearchQuery, queryWhitespace, searchQuery } from './sql.ts';
 export { coldPagePredicate, coldPageWindow, untaggedPagePredicate } from './sql.ts';

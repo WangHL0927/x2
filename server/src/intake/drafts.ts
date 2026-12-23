@@ -11,7 +11,7 @@ import type { Actor } from '../access/index.ts';
 import { ApiError, notFound } from '../shared/index.ts';
 import type { Channel } from '../shared/index.ts';
 import { idInput, parse } from '../shared/index.ts';
-import { draftAttention, textKey } from '../shared/index.ts';
+import { draftAttention, isOverview, textKey } from '../shared/index.ts';
 import { writeTags } from '../memory/index.ts';
 import type { TagState } from '../memory/index.ts';
 import type { Context } from '../access/index.ts';
@@ -20,7 +20,9 @@ import type { Assessment } from '../ai/index.ts';
 import { createPublishedPage, linkPublishedProjects, publishedKind } from './publish.ts';
 import type { PageState } from './publish.ts';
 import { consolidationComparison, publishConsolidation, validateConsolidation } from './consolidation.ts';
-import { enqueueTask, requeueTask, setDraftTaskCooldown } from '../tasks/index.ts';
+import { attachDetail, canJoinOverview, organizeComparison, publishOrganize, syncOverviews, validateOrganize } from './overviews.ts';
+import type { OrganizePlan } from './overviews.ts';
+import { enqueueOverviewRefresh, enqueueTask, requeueTask, setDraftTaskCooldown } from '../tasks/index.ts';
 import type { TaskKind } from '../tasks/index.ts';
 import type { ReviewError } from '../ai/index.ts';
 import { draftListInput, draftRequeueInput, draftReviewInput, parseSubmit, tagsServerManaged } from './inputs.ts';
@@ -29,7 +31,7 @@ import type { draftState, proposedInput } from './inputs.ts';
 type Proposed = Omit<z.infer<typeof proposedInput>, 'tags'> & { tags?: string[]; reason?: string };
 export type Draft = {
   id: string;
-  op: 'create' | 'update' | 'delete' | 'consolidate';
+  op: 'create' | 'update' | 'delete' | 'consolidate' | 'organize';
   space_id: string;
   target_page_id: string | null;
   base_rev: number | null;
@@ -49,6 +51,7 @@ export type Draft = {
   generated_from_draft_id: string | null;
   task_id: string | null;
   absorbed: { page_id: string; base_rev: number }[] | null;
+  organize: OrganizePlan | null;
 };
 
 export const reviewJudgmentLimit = 3;
@@ -57,7 +60,7 @@ export function isGenerated(draft: Draft) {
   return !!(draft.generated_from_draft_id || draft.task_id);
 }
 
-type ReviewDecision = Omit<Assessment, 'action' | 'merge' | 'model' | 'tags' | 'tag_model' | 'tags_expected' | 'conflict_pages'> & {
+type ReviewDecision = Omit<Assessment, 'action' | 'merge' | 'model' | 'tags' | 'tag_model' | 'tags_expected' | 'conflict_pages' | 'overview_page_id'> & {
   reviewer: PrincipalRef | null;
   target_page_title?: string;
   page_id?: string;
@@ -155,7 +158,7 @@ const draftDisplay = (visibleSpaces: '$1' | '$2') => `
   select d.id, d.op, d.space_id, d.proposed, d.target_page_id, d.base_rev,
     d.evidence, d.principal_type, d.principal_id, d.key_id, d.channel, d.state, d.created_at, d.decided_at, d.decision,
     d.projects, d.generated_from_draft_id, d.review_attempts, d.review_error, d.review_retry_at,
-    d.review_judgment_failures, ${reviewJudgmentLimit} as review_judgment_limit, d.task_id, d.absorbed,
+    d.review_judgment_failures, ${reviewJudgmentLimit} as review_judgment_limit, d.task_id, d.absorbed, d.organize,
     ${taskLink} as task, ${spaceName} as space, ${draftProjects} as project_names, p.title as target_title,
     coalesce(d.proposed->>'kind', p.kind) as kind,
     ${submitterRef} as subject,
@@ -223,7 +226,7 @@ async function formatDrafts(db: Context['db'] | PoolClient, rights: Access, draf
     };
   }
   return drafts.map(({ project_names, subject, principal_type: _type, principal_id: _principal, key_id: _key, task_id: _task,
-    absorbed: _absorbed, space_id, generated_from_draft_id, ...draft }) => {
+    absorbed: _absorbed, organize: _organize, space_id, generated_from_draft_id, ...draft }) => {
     const can_review = rights.write_space_ids.includes(space_id);
     const decision = filter(draft.decision);
     const references = [decision?.duplicate_of, decision?.target_page_id, ...(decision?.conflicts_with ?? [])];
@@ -254,6 +257,7 @@ export async function readDraft({ db, actor }: Context, raw: unknown) {
       from draft d left join page p on p.id = d.target_page_id and p.space_id = d.space_id
       where d.generated_from_draft_id = $1 and not d.merge_obsolete and d.space_id = any($2::uuid[])`, [id, rights.read_space_ids])
   ]);
+  if (draft.op === 'organize') return { ...display, followup_draft, organize: await organizeComparison(db, draft) };
   const canOverrule = display.can_review && draft.state === 'rejected' && draft.decision?.reviewer_type === 'ai';
   if (draft.op !== 'consolidate') return { ...display, followup_draft };
   if (!['pending', 'queued_human'].includes(draft.state) && !canOverrule) return { ...display, followup_draft };
@@ -373,7 +377,7 @@ async function reportConflicts(client: PoolClient, tenantId: string, draft: Draf
 }
 
 export async function decideDraft(client: PoolClient, rights: Access, draft: Draft,
-  { action, merge, tags, tag_model, tags_expected, conflict_pages, ...note }: Assessment, reviewer: PrincipalRef, channel: Channel, overrule = false) {
+  { action, merge, tags, tag_model, tags_expected, conflict_pages, overview_page_id, ...note }: Assessment, reviewer: PrincipalRef, channel: Channel, overrule = false) {
   if (action !== 'reject' || note.reviewer_type !== 'rule' || note.reason !== 'submitter_lost_write') {
     writableSpace(rights, draft.space_id);
   }
@@ -388,12 +392,13 @@ export async function decideDraft(client: PoolClient, rights: Access, draft: Dra
 
   const group = draft.op === 'consolidate'
     ? await validateConsolidation(client, draft, rights.tenant_id, true) : undefined;
-  if (draft.op === 'consolidate' && !group) result = { error: 'conflict' };
+  const organized = draft.op === 'organize' ? await validateOrganize(client, draft, rights.tenant_id, true) : undefined;
+  if ((draft.op === 'consolidate' && !group) || (draft.op === 'organize' && !organized)) result = { error: 'conflict' };
   if (action === 'merge' && merge && note.target_page_id && !isGenerated(draft)) {
     const spaceId = writableSpace(rights, merge.target_space_id);
     const { rows: [target] } = await client.query<{ id: string; kind: string }>(`
-      select id, kind from page where id = $1 and space_id = $2 and status = 'active' and rev = $3
-        for update`,
+      select p.id, p.kind from page p where p.id = $1 and p.space_id = $2 and p.status = 'active' and p.rev = $3
+        and not ${isOverview('p')} for update`,
     [note.target_page_id, spaceId, merge.base_rev]);
     if (!target) {
       result = { error: 'conflict' };
@@ -413,6 +418,10 @@ export async function decideDraft(client: PoolClient, rights: Access, draft: Dra
       event = note.model_outcome ?? action;
     }
   }
+  const { rows: [corrected] } = draft.op === 'update' && draft.task_id
+    ? await client.query<{ body: string }>('select body from page where id = $1', [draft.target_page_id]) : { rows: [] };
+  const auditContext = { ...attribution, tenantId: rights.tenant_id, spaceId: draft.space_id, reason: id };
+  let overviewId: string | undefined;
   if (approve && !result) {
     const publication = revision ? {
       ...draft, space_id: writableSpace(rights, revision.target_space_id),
@@ -421,7 +430,13 @@ export async function decideDraft(client: PoolClient, rights: Access, draft: Dra
         ...(revision.kind !== undefined && { kind: revision.kind }), body: revision.body
       }
     } : draft;
-    result = group ? await publishConsolidation(client, rights.tenant_id, draft, group, attribution, note.model)
+    if (draft.op === 'create' && overview_page_id) {
+      if (await canJoinOverview(client, overview_page_id, publication.space_id)) overviewId = overview_page_id;
+      // The page was unpinned to become a detail. Without the overview it stays pinned.
+      else if (draft.proposed.kind === 'rule') publication.proposed.kind = 'rule';
+    }
+    result = organized ? await publishOrganize(client, draft, organized, auditContext, note.model)
+      : group ? await publishConsolidation(client, rights.tenant_id, draft, group, attribution, note.model)
       : await applyDraft(client, publication);
   }
 
@@ -441,8 +456,14 @@ export async function decideDraft(client: PoolClient, rights: Access, draft: Dra
     if (draft.op === 'create' || (draft.op === 'update' && draft.projects !== null)) {
       await linkPublishedProjects(client, rights.tenant_id, pageAfter.id, draft.projects ?? []);
     }
+    if (overviewId) await attachDetail(client, { ...auditContext, spaceId: revision?.target_space_id ?? draft.space_id }, overviewId, pageAfter.id);
+    if (result.changed && draft.op !== 'organize') {
+      await syncOverviews(client, auditContext, [pageAfter.id, ...(draft.absorbed ?? []).map(page => page.page_id)], corrected?.body);
+    }
     if (!result.changed) event = 'update_unchanged';
-    if (draft.op !== 'delete') {
+    if (draft.op === 'organize') {
+      if (!pageBefore) await enqueueTask(client, { kind: 'refresh_tags', tenantId: rights.tenant_id, pageIds: [pageAfter.id] });
+    } else if (draft.op !== 'delete') {
       const suggested = draft.op === 'consolidate' ? draft.proposed.tags : tags ?? draft.proposed.tags;
       const applied = suggested === undefined ? null : await writeTags(client, pageAfter.id, suggested, {
         reason: 'review', ...attribution, model: tag_model ?? note.model
@@ -476,12 +497,17 @@ export async function decideDraft(client: PoolClient, rights: Access, draft: Dra
       where id = $3`, [outcome, decision, id, body ?? null]);
     if (draft.task_id && outcome === 'rejected') {
       // A page that changed since it was nominated for retirement needs new feedback, not another attempt.
-      if (draft.op !== 'delete' && (publicationError === 'conflict' || (note.reviewer_type === 'rule' && note.reason === 'conflict'))) {
+      const conflict = publicationError === 'conflict' || (note.reviewer_type === 'rule' && note.reason === 'conflict');
+      if (conflict && draft.op !== 'delete' && draft.op !== 'organize') {
         await requeueTask(client, draft.task_id);
       } else {
-        await setDraftTaskCooldown(client, draft.task_id, decision.reason !== 'ai_failed');
+        // An arrangement whose pages changed is dropped whole. The next scan proposes one for the new revisions.
+        await setDraftTaskCooldown(client, draft.task_id, decision.reason !== 'ai_failed' && !(conflict && draft.op === 'organize'));
       }
     }
+    // Runs once the draft no longer holds the overview.
+    const touched = pageAfter?.id ?? draft.target_page_id;
+    if (touched) await enqueueOverviewRefresh(client, rights.tenant_id, touched);
   }
   await events.write('audit', {
     tenant_id: rights.tenant_id, space_id: draft.space_id, type: 'draft_decided', subject_id: id, ...attribution,

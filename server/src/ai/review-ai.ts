@@ -44,6 +44,8 @@ export type Assessment = {
   target_page_id?: string;
   merge?: { target_space_id: string; base_rev: number; body: string; title?: string; tags?: string[] };
   duplicate_of?: string | null;
+  // The overview a new page joins. Applied at publication, not persisted in the decision.
+  overview_page_id?: string | null;
   basis?: ReviewVerdict['basis'];
   grounds?: ReviewVerdict['grounds'];
   result_id?: string | null;
@@ -59,6 +61,7 @@ const verdictInput = z.object({
   reason: z.string().trim().min(1).max(4096).refine(value => value.isWellFormed() && !value.includes('\u0000')),
   duplicate_of: pageId.nullable(),
   target_page_id: pageId.nullish(),
+  overview_page_id: pageId.nullish(),
   tags: z.unknown().optional().transform(modelTags),
   conflicts_with: z.array(pageId).max(5).transform(ids => [...new Set(ids)])
 });
@@ -84,15 +87,15 @@ function chatModel({ baseURL, apiKey, model, timeout }: ModelSettings): Model {
   return { client: modelClient(baseURL, apiKey, timeout), model };
 }
 
-type Stage = 'review' | 'revise' | 'merge';
+type Stage = 'review' | 'revise' | 'merge' | 'review_overview';
 type CuratorStage = 'consolidate' | 'correct';
-type BuiltinStage = Stage | CuratorStage;
+type BuiltinStage = Stage | CuratorStage | 'organize' | 'write_entry' | 'check_entry';
 
 export function reviewAssessment(verdict: ReviewVerdict, allowed: ReadonlySet<string>,
   model: string, prompt_version: string, consolidate: boolean, publishConflicts: boolean): Assessment | ReviewFailure {
   const { outcome, target_page_id, tags, basis: _basis, grounds: _grounds, result_id: _result, ...details } = verdict;
   const merging = outcome === 'merge' || outcome === 'supersede';
-  const references = [...details.conflicts_with, details.duplicate_of, target_page_id];
+  const references = [...details.conflicts_with, details.duplicate_of, target_page_id, details.overview_page_id];
   if ((merging && !target_page_id && !consolidate) || references.some(id => id && !allowed.has(id))) {
     return { error: 'ai_invalid_references', model, prompt_version };
   }
@@ -142,16 +145,17 @@ export const deletionVerdictToolSpec = endTool('submit_verdict', deletionVerdict
 export async function loadReviewer(profile: BuiltinProfile) {
   let prompts: Record<Stage, string>;
   try {
-    const [{ shared }, review, revise, merge] = await Promise.all([
+    const [{ shared }, review, revise, merge, reviewOverview] = await Promise.all([
       readIntake(),
       profile.prompt?.trim() ? profile.prompt : readFile(new URL('../../prompts/review.md', import.meta.url), 'utf8'),
       readFile(new URL('../../prompts/revise.md', import.meta.url), 'utf8'),
-      readFile(new URL('../../prompts/merge.md', import.meta.url), 'utf8')
+      readFile(new URL('../../prompts/merge.md', import.meta.url), 'utf8'),
+      readFile(new URL('../../prompts/review_overview.md', import.meta.url), 'utf8')
     ]);
-    if (![review, revise, merge].every(prompt => prompt.trim())) return { unavailable: 'ai_prompt_unavailable' } as const;
+    if (![review, revise, merge, reviewOverview].every(prompt => prompt.trim())) return { unavailable: 'ai_prompt_unavailable' } as const;
     prompts = {
       review: profile.prompt?.trim() ? profile.prompt : renderPrompt(review, shared),
-      revise: renderPrompt(revise, shared), merge
+      revise: renderPrompt(revise, shared), merge, review_overview: reviewOverview
     };
   } catch {
     return { unavailable: 'ai_prompt_unavailable' } as const;
@@ -308,7 +312,8 @@ const taskTitle = z.string().trim().min(1).max(512).refine(value => value.isWell
 export const filePath = z.string().min(1).max(255).refine(path =>
   path.trim().length > 0 && !path.includes('..') && path.isWellFormed() && !path.includes('\u0000'));
 export const sectionPaths = z.array(filePath).min(1);
-const shortBody = z.string().refine(body => body.trim().length > 0 && Array.from(body).length <= 8_000
+export const shortBodyLimit = 8_000;
+const shortBody = z.string().refine(body => body.trim().length > 0 && Array.from(body).length <= shortBodyLimit
   && body.isWellFormed() && !body.includes('\u0000')).describe('Complete Markdown body, up to 8,000 characters');
 function bodyVariants<T extends z.ZodRawShape>(fields: T) {
   return [z.strictObject({ ...fields, sections: sectionPaths }), z.strictObject({ ...fields, body: shortBody })] as const;
@@ -357,6 +362,47 @@ export async function loadCurator(kind: CuratorStage, profile: BuiltinProfile):
     return { unavailable: 'ai_prompt_unavailable' } as const;
   }
   return { ...builtinModel(profile, prompt), prompt };
+}
+
+// The worker checks counts, titles and references, and returns every problem to the model at once.
+const oneLine = taskReason.transform(text => text.replace(/\s+/gu, ' '));
+const number = z.number().int();
+export const organizeTools = {
+  split: endTool('submit_split', z.union([noTaskChange, z.strictObject({
+    title: taskTitle, intro: oneLine, reason: taskReason,
+    details: z.array(z.strictObject({ title: taskTitle, blocks: z.array(number) }))
+  })])),
+  group: endTool('submit_group', z.strictObject({
+    same: z.array(z.array(number)),
+    // Optional fields were often left out, and the model then repeated page numbers endlessly in its correction.
+    overview: z.union([
+      z.strictObject({ existing: number, pages: z.array(number) }),
+      z.strictObject({ title: taskTitle, intro: oneLine, pages: z.array(number) })
+    ]).nullable(),
+    reason: taskReason
+  }))
+};
+export const writeEntryTool = endTool('submit_entry', z.strictObject({ entry: oneLine }));
+export const checkEntryTool = endTool('submit_check', z.strictObject({
+  // Models sometimes write the word instead of the value.
+  entry: oneLine.nullable().transform(entry => entry === 'null' ? null : entry), problem: z.string().nullish()
+}));
+
+// A tenant's curator prompt describes consolidation and correction, so it does not replace these.
+export async function loadOrganizer(profile: BuiltinProfile):
+  Promise<Unavailable | (BuiltinModel & { prompts: Record<'split' | 'group' | 'write' | 'check', string> })> {
+  try {
+    const [split, group, write, check] = await Promise.all(
+      ['organize_split', 'organize_group', 'write_entry', 'check_entry'].map(name =>
+        readFile(new URL(`../../prompts/${name}.md`, import.meta.url), 'utf8')));
+    const prompts = { split, group, write, check };
+    if (Object.values(prompts).every(prompt => prompt.trim())) {
+      return { ...builtinModel(profile, Object.values(prompts).join('')), prompts };
+    }
+  } catch {
+    // Reported below with an empty prompt.
+  }
+  return { unavailable: 'ai_prompt_unavailable' };
 }
 
 export type BuiltinModel = ReturnType<typeof builtinModel>;

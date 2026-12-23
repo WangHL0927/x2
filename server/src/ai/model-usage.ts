@@ -5,7 +5,7 @@ import { log, sqlstate } from '../shared/index.ts';
 export type AnalysisPurpose = 'check_delete_coverage';
 
 type Usage = {
-  purpose: AnalysisPurpose | 'review' | 'revise' | 'merge' | 'consolidate' | 'correct' | 'embedding' | 'tagging' | 'task' | 'chat' | 'chat_title' | 'chat_compact';
+  purpose: AnalysisPurpose | 'review' | 'revise' | 'merge' | 'consolidate' | 'correct' | 'review_overview' | 'organize' | 'write_entry' | 'check_entry' | 'embedding' | 'tagging' | 'task' | 'chat' | 'chat_title' | 'chat_compact';
   model: string;
   provider: string;
   provider_id: string | null;

@@ -43,7 +43,7 @@ export async function validateConsolidation(db: Database | PoolClient, draft: Dr
   if (!target || pages.length !== revs.size) return;
   const pinned = target.kind === 'rule';
   if (draft.proposed.kind !== (pinned ? 'rule' : 'knowledge') || pages.some(page =>
-    page.status !== 'active' || (page.kind === 'rule') !== pinned || page.rev !== revs.get(page.id))) return;
+    page.status !== 'active' || page.is_overview || (page.kind === 'rule') !== pinned || page.rev !== revs.get(page.id))) return;
   const principal = await access(db, { id: draft.principal_id, tenant_id: tenantId, principal_type: 'user' });
   if (!principal.write_space_ids.includes(draft.space_id)) return;
   return { target, pages };

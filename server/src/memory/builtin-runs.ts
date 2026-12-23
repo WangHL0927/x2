@@ -161,7 +161,8 @@ export async function startBuiltinRun(db: Database, tx: PoolClient,
 
   async function stage<T>(purpose: Parameters<BuiltinModel['reply']>[0], system: string,
     end: NonNullable<Parameters<typeof runLoop<T>>[0]['end']>,
-    input?: Record<string, unknown>, observe?: (result: unknown, tool: string) => Promise<void>, stageTools: StageTool[] = []) {
+    input?: Record<string, unknown>, observe?: (result: unknown, tool: string) => Promise<void>, stageTools: StageTool[] = [],
+    baseTools = tools) {
     const { signal } = runBudget;
     let usage: ModelUsage | undefined;
     async function flushUsage(error?: string) {
@@ -178,7 +179,7 @@ export async function startBuiltinRun(db: Database, tx: PoolClient,
         messages.push({ role: 'user', content });
       }
       const result = await runLoop({
-        system, messages, tools: [...tools, ...stageTools.map(tool => tool.spec)], end, lastRequest, signal,
+        system, messages, tools: [...baseTools, ...stageTools.map(tool => tool.spec)], end, lastRequest, signal,
         model: (messages, tools, choice) => ai.reply(purpose,
           compactContext({ messages, tools, toolChoice: choice }, ai.mainTarget), tools, choice, runBudget,
           call => { usage = call; }),
@@ -203,6 +204,30 @@ export async function startBuiltinRun(db: Database, tx: PoolClient,
     }
   }
 
+  // A separate request without tools or earlier messages. It is still part of the recorded conversation.
+  async function ask<T>(purpose: Parameters<BuiltinModel['reply']>[0], system: string,
+    tool: { spec: StageTool['spec']; parse(call: ToolCall): T }, input: Record<string, unknown>) {
+    let usage: ModelUsage | undefined;
+    try {
+      const content = JSON.stringify({ ...input, stage: purpose });
+      await append('user', content);
+      const reply = await ai.reply(purpose, [{ role: 'system', content: system }, { role: 'user', content }], [tool.spec],
+        { type: 'function', function: { name: tool.spec.function.name } }, runBudget, call => { usage = call; });
+      await append('assistant', reply.content, reply.toolCalls.length ? reply.toolCalls : null);
+      const [call] = reply.toolCalls;
+      if (call?.name !== tool.spec.function.name) throw new ReviewModelError('ai_invalid_response');
+      const data = tool.parse(call);
+      await append('tool', '{}', null, call.id);
+      return { data };
+    } catch (error) {
+      const failure = reviewLoopFailure(error, ai.model, ai.prompt_version);
+      if (usage?.outcome === 'succeeded') usage = { ...usage, outcome: 'failed', error: failure.error };
+      return failure;
+    } finally {
+      if (usage) await recordModelUsage(db, actor.tenant_id, usage, runId);
+    }
+  }
+
   async function submissionBody(data: { sections: string[] } | { body: string }) {
     const body = 'sections' in data ? await directory.assembleSections(data.sections) : data.body;
     if (!body?.trim()) throw new ReviewModelError('ai_invalid_response');
@@ -220,5 +245,5 @@ export async function startBuiltinRun(db: Database, tx: PoolClient,
     if (!deadlineFailure) runBudget.checkActive();
   }
 
-  return { runId, stage, submissionBody, startHeartbeat, requireStageBudget, finish, lockRun };
+  return { runId, stage, ask, submissionBody, startHeartbeat, requireStageBudget, finish, lockRun };
 }

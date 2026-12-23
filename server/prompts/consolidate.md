@@ -12,11 +12,12 @@ Call tools directly and do not narrate routine steps (for example "Let me check�
 
 ## Quality requirements
 
-Combine the listed memory pages into one page, preserving the identity of the designated target. Use this structure for the Markdown body:
+The listed pages hold the same decision, mechanism or matter, often recorded at different stages. Combine them into one page about that matter, preserving the identity of the designated target. The result is one page someone reads for one answer, not a collection:
 
-- Start with one overview paragraph of at most 300 characters. Use it to guide the reader and point out conflicts among the original pages. Include only facts from the originals.
-- Give each original page its own section, using its exact original title as the heading. Copy the original body as closely as possible, preserving every fact, decision, rationale and caveat and keeping conflicting statements in their original wording.
-- Omit only sentences that appear verbatim in another section. Keep one copy and put a cross-reference at each omission (for example, “见《Section title》”). Keep different wordings of the same subject.
+- Open with the conclusion that holds now and its scope, in one or two sentences. Then give the rules, reasons, conditions and caveats, one point per paragraph or list item. End with one evidence paragraph holding dates, sources and verification notes.
+- State each fact once. Keep every fact, decision, reason, condition and caveat that differs, with its values, dates and qualifications unchanged.
+- When a later decision or observation about the same object and scope clearly replaces an earlier statement, state the later one as current and keep the earlier one in one short history line with its date. A later observation does not by itself overturn a decision, and a plan does not overturn an observed state. When it cannot be settled, keep both in their original wording and say so. Never supply a missing date.
+- If the pages turn out to be different matters, do not combine them: return no_change.
 
 When every original is a pinned page, the result stays pinned: it becomes the single most important page on their shared topic, so use a title of at most 40 characters that states the shared rule or says when to read it.
 

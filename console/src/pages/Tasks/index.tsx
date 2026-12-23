@@ -29,7 +29,7 @@ import {
 import ConsolePage from '@/components/ConsolePage'
 import QueryError from '@/components/QueryError'
 import { TaskError } from '@/components/TaskNotice'
-import { taskReasonLabels } from '@/labels'
+import { organizeModeLabels, taskReasonLabels } from '@/labels'
 import { type DraftState, semanticLabels } from '@/semantics'
 import { formatDateTime } from '@/utils/datetime'
 
@@ -88,12 +88,37 @@ const Tasks: React.FC = () => {
   const reasons = taskReasonLabels(formatMessage)
   const reasonText = (reason?: string) => (reason ? (reasons[reason] ?? reason) : '—')
   const semantics = semanticLabels(formatMessage)
+  const modes = organizeModeLabels(formatMessage)
   const kinds: Record<TaskKind, string> = {
     consolidate: formatMessage({ id: 'task.consolidate' }),
     correct: formatMessage({ id: 'task.correct' }),
-    refresh_tags: formatMessage({ id: 'task.refresh_tags' })
+    refresh_tags: formatMessage({ id: 'task.refresh_tags' }),
+    organize: formatMessage({ id: 'task.organize' })
   }
+  function duplicates(item: Task) {
+    return item.result && 'duplicates' in item.result
+      ? formatMessage({ id: 'organize.duplicates' }, { count: item.result.duplicates })
+      : undefined
+  }
+
   function outcome(item: Task) {
+    if (item.kind === 'organize') {
+      const duplicateResult = duplicates(item)
+      const overview = item.draft?.page ?? (item.input.mode === 'group' ? undefined : item.pages[0])
+      return (
+        <Flex vertical>
+          <span>
+            {kinds.organize} · {modes[item.input.mode]}
+            {overview && (
+              <Link to={`/memory/${overview.id}`}>
+                {formatMessage({ id: 'page.quotedTitle' }, { title: overview.title })}
+              </Link>
+            )}
+          </span>
+          {duplicateResult && <Typography.Text type="secondary">{duplicateResult}</Typography.Text>}
+        </Flex>
+      )
+    }
     const page = item.pages[0]
     const count = item.pages.length
     if (item.kind === 'consolidate' && item.result && 'no_change' in item.result) {
@@ -282,6 +307,7 @@ const Tasks: React.FC = () => {
     back.delete('id')
     const listUrl = back.size ? `/tasks?${back}` : '/tasks'
     const reason = item && description(item)
+    const duplicateResult = item && duplicates(item)
     const state = item && status(item)
     const title = formatMessage({ id: 'task.detail' })
     return (
@@ -311,6 +337,9 @@ const Tasks: React.FC = () => {
               <Flex wrap="wrap" align="center" justify="space-between" gap="small">
                 <Flex wrap="wrap" align="center" gap="small">
                   <Typography.Text strong>{kinds[item.kind]}</Typography.Text>
+                  {item.kind === 'organize' && (
+                    <Typography.Text type="secondary">{modes[item.input.mode]}</Typography.Text>
+                  )}
                   <Tag color={state.color}>{state.label}</Tag>
                 </Flex>
                 {taskActions(item)}
@@ -328,6 +357,7 @@ const Tasks: React.FC = () => {
                     formatMessage({ id: 'task.draftCount' }, { count: item.draft_count })}
                 </Flex>
               )}
+              {duplicateResult && <Typography.Text>{duplicateResult}</Typography.Text>}
               <TaskDetail
                 task={item}
                 reason={reason ? reasonText(reason) : undefined}

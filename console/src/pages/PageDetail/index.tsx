@@ -608,6 +608,30 @@ const PageContent: React.FC<Props> = ({ id }) => {
                 }
               />
             )}
+            {page?.overview && (
+              <Alert
+                type="info"
+                showIcon
+                title={formatMessage({ id: 'page.parentOverview' })}
+                description={<Link to={path.link(page.overview.id)}>{page.overview.title}</Link>}
+              />
+            )}
+            {!!page?.stale_details?.length && (
+              <Alert
+                type="warning"
+                showIcon
+                title={formatMessage({ id: 'page.staleDetails' })}
+                description={
+                  <Flex vertical align="start" className="wrap-anywhere">
+                    {page.stale_details.map(({ id, title }) => (
+                      <Link key={id} to={path.link(id)}>
+                        {title}
+                      </Link>
+                    ))}
+                  </Flex>
+                }
+              />
+            )}
             {reviewStale && (
               <Alert type="warning" showIcon title={formatMessage({ id: 'review.stale' })} />
             )}

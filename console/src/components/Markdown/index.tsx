@@ -1,5 +1,5 @@
 import { Link, useLocation } from '@umijs/max'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
 type Node = {
@@ -61,6 +61,11 @@ const Markdown: React.FC<{
 }> = ({ body, title, withToc, linkMemory, preview }) => (
   <article className="app-markdown">
     <ReactMarkdown
+      urlTransform={(url, key) => {
+        const pageId =
+          key === 'href' && /^page:([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.exec(url)?.[1]
+        return pageId ? `/memory/${pageId}` : defaultUrlTransform(url)
+      }}
       remarkPlugins={[remarkGfm]}
       rehypePlugins={[
         [

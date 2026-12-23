@@ -52,6 +52,7 @@ export const errorCodes = {
   board_card_limit: { code: 40020, status: 409 },
   review_stale: { code: 40021, status: 409 },
   board_card_exists: { code: 40022, status: 409 },
+  page_is_overview: { code: 40023, status: 409 },
 
   login_rate_limit: { code: 50001, status: 429 },
   ai_rate_limited: { code: 50002, status: 429 },

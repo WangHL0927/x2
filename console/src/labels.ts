@@ -52,7 +52,16 @@ export function operationLabels(formatMessage: FormatMessage) {
     create: formatMessage({ id: 'op.create' }),
     update: formatMessage({ id: 'op.update' }),
     delete: formatMessage({ id: 'op.delete' }),
-    consolidate: formatMessage({ id: 'task.consolidate' })
+    consolidate: formatMessage({ id: 'task.consolidate' }),
+    organize: formatMessage({ id: 'task.organize' })
+  }
+}
+
+export function organizeModeLabels(formatMessage: FormatMessage) {
+  return {
+    group: formatMessage({ id: 'organize.group' }),
+    split: formatMessage({ id: 'organize.split' }),
+    refresh: formatMessage({ id: 'organize.refresh' })
   }
 }
 

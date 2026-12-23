@@ -35,7 +35,7 @@ export async function fixtureAgentModel(db: Database, actor: Actor, provider_id:
     [actor.tenant_id, name]);
   assert.ok(agent);
   return saveAgentModel({ db, actor, request_id: 'fixture', channel: 'console' },
-    { id: agent.id, provider_id, model, timeout_ms, context_window: 32_768, max_output_tokens: 4_096 });
+    { id: agent.id, provider_id, model, timeout_ms, context_window: 34_500, max_output_tokens: 4_096 });
 }
 
 export async function retrievalFixture(t: TestContext,

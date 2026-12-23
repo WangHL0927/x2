@@ -16,7 +16,7 @@ import { enqueueTask } from '../tasks/index.ts';
 import { textKey } from '../shared/index.ts';
 import { events } from '../shared/index.ts';
 import { feedbackBatchInput, feedbackItemInput, feedbackRequestIdPattern, memoryQueryInput, queryInput, readInput, relatedInput } from './inputs.ts';
-import { hasNegativeFeedback, needsReview, pageReviewState, qualityTypes, queryWhitespace } from '../shared/index.ts';
+import { hasNegativeFeedback, isOverview, needsReview, staleDetail, pageReviewState, qualityTypes, queryWhitespace } from '../shared/index.ts';
 import { coldPagePredicate, coldPageWindow, untaggedPagePredicate } from '../shared/index.ts';
 
 const jieba = Jieba.withDict(dict);
@@ -35,12 +35,15 @@ export type Page = Content & {
 export type PageManifest = Pick<Page, 'id' | 'title' | 'rev' | 'tags' | 'updated_at'> & {
   chars: number;
   headings: string[];
+  overview_id: string | null;
+  is_overview: boolean;
 };
 
 // Use headings from the current indexed revision, preserving their order within the page.
 export const pageManifestColumns = `p.id, p.title, p.rev, p.tags, p.updated_at, char_length(p.body) as chars,
   array(select heading_path from page_chunk where page_id = p.id and p.embedding_rev = p.rev and heading_path <> ''
-    group by heading_path order by min(ordinal)) as headings`;
+    group by heading_path order by min(ordinal)) as headings,
+  p.overview_id, ${isOverview('p')} as is_overview`;
 
 const agentReadLimit = 20_000;
 
@@ -331,13 +334,18 @@ export async function read(ctx: Context, raw: unknown) {
   const page = await db.one<Omit<Page, 'space_id' | 'created_at'> & {
     origin: Origin; space: string;
     superseded_by: { id: string; title?: string; status: Page['status'] } | null;
+    overview: { id: string; title: string } | null;
+    stale_details: { id: string; title: string }[] | null;
     projects: string[]; evidence_snippet?: string | null; tags_locked?: boolean; recalls_30d?: number;
   }>(`
     select p.id, p.kind, p.status, p.title, p.body, p.rev, p.updated_at, p.tags,
       ${spaceName} as space, ${pageProjects} as projects, ${originSql} as origin,
       case when successor.id is not null then jsonb_build_object('id', successor.id, 'status', successor.status)
         || case when successor.status = 'deleted' then '{}'::jsonb
-            else jsonb_build_object('title', successor.title) end end as superseded_by
+            else jsonb_build_object('title', successor.title) end end as superseded_by,
+      (select jsonb_build_object('id', o.id, 'title', o.title) from page o where o.id = p.overview_id) as overview,
+      (select jsonb_agg(jsonb_build_object('id', detail.id, 'title', detail.title) order by detail.title, detail.id)
+        from page detail where detail.overview_id = p.id and ${staleDetail('detail')}) as stale_details
       ${userReview ? `, review.latest_correction, jsonb_build_object(
         'needs_review', review.needs_review, 'snapshot', review.snapshot,
         'confirmed_by', review.confirmed_by, 'confirmed_at', review.confirmed_at) as review` : ''}
@@ -370,9 +378,10 @@ export async function read(ctx: Context, raw: unknown) {
     throw error;
   }
   void logRead(ctx, 'read', null, [{ id: page.id, rev: page.rev }]);
-  const { superseded_by, ...current } = page;
+  const { superseded_by, overview, stale_details, ...current } = page;
   const internal = ctx.channel === 'assistant' || ctx.channel === 'review' || ctx.channel === 'curate';
-  return { ...current, ...(superseded_by && { superseded_by }), request_id: ctx.request_id,
+  return { ...current, ...(superseded_by && { superseded_by }), ...(overview && { overview }),
+    ...(stale_details && { stale_details }), request_id: ctx.request_id,
     ...readBody(current.body, input.offset, internal ? ctx.readLimit?.() : readLimit) };
 }
 

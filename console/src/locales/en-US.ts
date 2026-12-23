@@ -17,6 +17,7 @@ export default {
   'task.consolidate': 'Consolidate',
   'task.correct': 'Revise page',
   'task.correctHint': 'Have the curator revise this page according to your instructions',
+  'task.organize': 'Organize overview',
   'task.refresh_tags': 'Regenerate tags',
   'task.refreshTagsHint': 'Regenerate tags from the page body',
   'task.queued': 'Queued',
@@ -156,6 +157,11 @@ export default {
     'Vector indexing failed for {count, plural, one {# page} other {# pages}}',
   'notice.pages_needs_review': '{count, plural, one {# page} other {# pages}} flagged for review',
   'menu.memory.organize': 'Organize',
+  'organize.duplicates':
+    'Created merge tasks for {count} {count, plural, one {group} other {groups}} of duplicate records',
+  'organize.refresh': 'Refresh an overview',
+  'organize.split': 'Split a long page',
+  'organize.group': 'Group pages into an overview',
   'organize.summary':
     'Last 30 days: {merged, plural, one {# page} other {# pages}} merged · {rejected} rejected · {pending} pending',
   'organize.lastScan': 'Last scan: {day}',
@@ -538,6 +544,9 @@ export default {
   'page.kind': 'Type',
   'page.createdAt': 'Created at',
   'page.updatedAt': 'Updated at',
+  'page.staleDetails':
+    'These detail pages are newer than the overview. Refer to the detail pages for the latest information.',
+  'page.parentOverview': 'Parent overview',
   'page.compare': 'Compare with current version',
   'page.quotedTitle': '“{title}”',
   'page.changedWhileReading': 'The page was updated while loading. Try again.',

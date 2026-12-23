@@ -1,4 +1,4 @@
-import { log, sqlstate } from '../shared/index.ts';
+import { lockReviewWrites, log, sqlstate } from '../shared/index.ts';
 import { visibleReviewContext } from '../shared/index.ts';
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
@@ -10,16 +10,19 @@ import { idInput, listPagination, parse, uuid } from '../shared/index.ts';
 import type { Kind } from '../shared/index.ts';
 import type { Database } from '../shared/index.ts';
 import type { Context } from '../access/index.ts';
-import { bodyTask, draftOpen, expiredTaskRun, openDraftPages, qualityTypes, queryWhitespace, readyTasks, taskOpen } from '../shared/index.ts';
+import { bodyTask, draftOpen, expiredTaskRun, isOverview, openDraftPages, staleDetail, qualityTypes, queryWhitespace, readyTasks, taskOpen } from '../shared/index.ts';
 
-const taskKind = z.enum(['consolidate', 'correct', 'refresh_tags']);
+const taskKind = z.enum(['consolidate', 'correct', 'refresh_tags', 'organize']);
 const taskState = z.enum(['queued', 'running', 'done', 'failed', 'dismissed']);
 export type TaskKind = z.infer<typeof taskKind>;
 type TaskState = z.infer<typeof taskState>;
 type TagEvidence = { feedback_ids: string[]; remove: string[]; add: string[] };
 type TagEvidenceCandidates = Record<'remove' | 'add', Map<string, string[]>>;
-type TaskInput = { instruction?: string; feedback_ids?: string[]; rerun?: boolean; auto?: true; evidence?: TagEvidence };
-type TaskResult = { no_change: true; reason: string } | { error: string } | { tags: string[] };
+export type OrganizeMode = 'group' | 'split' | 'refresh';
+type TaskInput = { instruction?: string; feedback_ids?: string[]; rerun?: boolean; auto?: true; evidence?: TagEvidence;
+  mode?: OrganizeMode };
+type TaskResult = { no_change: true; reason: string } | { error: string } | { tags: string[] }
+  | { duplicates: number };
 export type Task = {
   id: string; tenant_id: string; kind: TaskKind; space_id: string; page_ids: string[]; page_revs: number[];
   input: TaskInput; principal_id: string;
@@ -91,7 +94,8 @@ export async function enqueueTask(client: PoolClient, options: Enqueue): Promise
     if (requester) throw error;
     return null;
   };
-  if (consolidate ? pageIds.length < 2 || pageIds.length > maxConsolidatePages : pageIds.length !== 1) {
+  const grouped = consolidate || input.mode === 'group';
+  if (grouped ? pageIds.length < 2 || pageIds.length > maxConsolidatePages : pageIds.length !== 1) {
     return reject(invalidPageCount());
   }
   const principalId = options.principalId ?? await automationUser(client, tenantId);
@@ -101,9 +105,9 @@ export async function enqueueTask(client: PoolClient, options: Enqueue): Promise
   if (!initial) return reject(new ApiError('not_found', 'Resource not found'));
   await lockTaskSpace(client, initial.space_id);
   const { rows: pages } = await client.query<{
-    id: string; space_id: string; rev: number; status: string; kind: Kind;
+    id: string; space_id: string; rev: number; status: string; kind: Kind; is_overview: boolean;
   }>(`
-    select p.id, p.space_id, p.rev, p.status, p.kind
+    select p.id, p.space_id, p.rev, p.status, p.kind, ${isOverview('p')} as is_overview
     from page p join space s on s.id = p.space_id
     where p.id = any($1::uuid[]) and s.tenant_id = $2 order by p.id`, [pageIds, tenantId]);
   if (pages.length !== pageIds.length || (requester && pages.some(p => !requester.read_space_ids.includes(p.space_id)))) {
@@ -116,6 +120,9 @@ export async function enqueueTask(client: PoolClient, options: Enqueue): Promise
   const pinned = first.kind === 'rule';
   if (consolidate && ((pinned && requester && !retry) || pages.some(page => (page.kind === 'rule') !== pinned))) {
     return reject(new ApiError('page_pinned', 'Pinned pages cannot be consolidated'));
+  }
+  if (consolidate && pages.some(page => page.is_overview)) {
+    return reject(new ApiError('page_is_overview', 'Overview pages cannot be consolidated'));
   }
   if (requester) writableSpace(requester, first.space_id);
   const rights = requester && options.principalId && !retry ? requester
@@ -180,8 +187,14 @@ export async function enqueueTask(client: PoolClient, options: Enqueue): Promise
       ) as blocked`, [first.space_id, pageIds]);
     if (busy.blocked) return reject(overlap);
   }
-  const dedup = kind + ':' + pageIds.join(',');
-  if (!requester && !options.input?.feedback_ids?.length) {
+  let dedup = kind + ':' + pageIds.join(',');
+  if (kind === 'organize') {
+    const versions = input.mode === 'refresh' ? await staleDetails(client, first.id) : pages;
+    if (!versions.length) return reject(new ApiError('task_state_invalid', 'Overview is current'));
+    dedup = organizeKey(input.mode!, first.id, versions);
+    if (!requester && await exhausted(client, dedup, first.space_id)) return null;
+    if (retry) await client.query('update task set dedup_key = $2 where id = $1', [retry.id, dedup]);
+  } else if (!requester && !options.input?.feedback_ids?.length) {
     const { rows: [latest] } = await client.query<{ cooling: boolean }>(`
       select cooldown_until is not null and page_revs = $4::int[] as cooling
       from task where tenant_id = $1 and space_id = $2 and dedup_key = $3
@@ -203,6 +216,52 @@ export async function enqueueTask(client: PoolClient, options: Enqueue): Promise
     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
   [tenantId, kind, first.space_id, pageIds, revs, input, principalId, dedup]);
   return task.id;
+}
+
+type PageVersion = { id: string; rev: number };
+
+export function organizeKey(mode: OrganizeMode, pageId: string, versions: PageVersion[]) {
+  const pages = versions.map(({ id, rev }) => `${id}@${rev}`).join(',');
+  return `organize:${mode}:${mode === 'refresh' ? `${pageId}:` : ''}${pages}`;
+}
+
+// The key names page revisions. A settled answer, or three attempts without one, waits for a new revision.
+// An arrangement that gave way to other work does not count.
+async function exhausted(client: PoolClient, key: string, spaceId: string, exceptId: string | null = null) {
+  const { rows: [prior] } = await client.query<{ done: boolean }>(`
+    select coalesce(bool_or(t.cooldown_until is not null), false) or count(*) filter (where t.state = 'failed'
+        or t.result ? 'duplicates'
+        or exists (select from draft d where d.task_id = t.id and d.decision->>'reason' = 'ai_failed')) >= $3 as done
+    from task t where t.space_id = $1 and t.dedup_key = $2 and t.id is distinct from $4`,
+  [spaceId, key, attemptLimit, exceptId]);
+  return prior.done;
+}
+
+// Details can change again while a refresh waits. It answers for the revisions it reads, not those it was queued for.
+export async function claimOverviewVersions(client: PoolClient, task: Task) {
+  const [overviewId] = task.page_ids;
+  const versions = await staleDetails(client, overviewId);
+  if (!versions.length) return false;
+  const key = organizeKey('refresh', overviewId, versions);
+  if (key === task.dedup_key) return true;
+  if (await exhausted(client, key, task.space_id, task.id)) return false;
+  await client.query('update task set dedup_key = $2 where id = $1', [task.id, key]);
+  return true;
+}
+
+async function staleDetails(client: PoolClient, overviewId: string) {
+  return (await client.query<PageVersion>(`
+    select p.id, p.rev from page p where p.overview_id = $1 and ${staleDetail('p')} order by p.id`, [overviewId])).rows;
+}
+
+// Accepts an overview or one of its details. A task or draft that holds the overview picks up the change when it ends.
+export async function enqueueOverviewRefresh(client: PoolClient, tenantId: string, pageId: string) {
+  const { rows: [overview] } = await client.query<{ id: string }>(`
+    select o.id from page page join page o on o.id = coalesce(page.overview_id, page.id)
+    where page.id = $1 and exists (select from page p where p.overview_id = o.id and ${staleDetail('p')})`, [pageId]);
+  return overview ? enqueueTask(client, {
+    tenantId, kind: 'organize', pageIds: [overview.id], input: { mode: 'refresh' }
+  }) : null;
 }
 
 const claim = `id = $1 and generation = $2 and state = 'running' and lease_until > clock_timestamp()`;
@@ -311,7 +370,7 @@ export async function setDraftTaskCooldown(client: PoolClient, taskId: string, c
 }
 
 const createInput = z.object({
-  kind: taskKind, page_ids: z.array(uuid), return_id: z.boolean().optional(),
+  kind: taskKind.exclude(['organize']), page_ids: z.array(uuid), return_id: z.boolean().optional(),
   instruction: z.string().trim().min(1).refine(value =>
     value.isWellFormed() && !value.includes('\u0000') && Array.from(value).length <= 2000).optional()
 });
@@ -326,7 +385,7 @@ const taskDisplay = (readable: '$1' | '$2') => `select t.id, t.kind, t.state, ${
   (t.state in ('queued', 'failed') or
     (t.state = 'running' and coalesce(t.lease_until <= clock_timestamp(), false))) as can_dismiss,
   t.state in ('failed', 'dismissed') as can_retry,
-  jsonb_strip_nulls(jsonb_build_object('instruction', t.input->'instruction')) as input,
+  jsonb_strip_nulls(jsonb_build_object('instruction', t.input->'instruction', 'mode', t.input->'mode')) as input,
   case when d.id is not null then jsonb_strip_nulls(jsonb_build_object('id', d.id, 'state', d.state,
     'reason', case when d.state = 'rejected' then
       case when ${visibleReviewContext('d.decision', readable)} then d.decision->>'reason'
@@ -413,6 +472,8 @@ export async function changeTask({ db, actor }: Context, raw: unknown, action: '
       'select space_id from task where id = $1 and tenant_id = $2', [id, actor.tenant_id]);
     if (!initial) notFound();
     writableSpace(rights, initial.space_id);
+    // Publishing holds the task before it takes the space lock, so wait for it before holding the space.
+    await lockReviewWrites(client);
     await lockTaskSpace(client, initial.space_id);
     const { rows: [task] } = await client.query<Task & { expired: boolean }>(`
       select *, lease_until <= clock_timestamp() as expired from task where id = $1 for update`, [id]);
@@ -422,6 +483,7 @@ export async function changeTask({ db, actor }: Context, raw: unknown, action: '
       await enqueueTask(client, {
         tenantId: actor.tenant_id, kind: task.kind, pageIds: task.page_ids,
         requester: rights, principalId: task.principal_id, retry: task,
+        ...(task.kind === 'organize' && { input: task.input }),
         // Feedback-driven corrections belong to one revision; a retry must not take a later revision's quota.
         ...(task.kind === 'correct' && task.input.auto && { expectedRev: task.page_revs[0] })
       });
