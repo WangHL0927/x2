@@ -829,7 +829,7 @@ const calls = (...items: [string, object][]) => Response.json({ choices: [{ mess
   tool_calls: items.map(([name, args], index) => toolMessage(name, JSON.stringify(args), `call-${index}`).tool_calls[0]) } }],
 usage: { prompt_tokens: 37 } });
 
-test('草稿推翻旧页时照常发布，只修正读过、同空间且版本未变的旧页，修正稿带冲突也发布但不再触发修正', async t => {
+test('草稿推翻旧页时照常发布，只修正读过、同空间且版本未变的旧页，修正稿发现的冲突由每日扫描补修一次', async t => {
   for (const outcome of ['approve', 'revise', 'merge'] as const) {
     await t.test(outcome, async t => {
       const f = await retrievalFixture(t);
@@ -840,6 +840,7 @@ test('草稿推翻旧页时照常发布，只修正读过、同空间且版本�
       const archived = await f.seed('Archived limit', { body: 'The limit is 22.', status: 'archived' });
       const elsewhere = await f.seed('Other space limit', { body: 'The limit is 23.', space: f.destination });
       const target = await f.seed('Limits', { body: 'Limits by station.' });
+      const settled = await f.seed('Settled limit', { body: 'The limit was 19.' });
       let current = 'The limit is 25.';
       let conflicts = [outdated, unread, moved, archived, elsewhere];
       let correctionReview = false;
@@ -884,15 +885,32 @@ test('草稿推翻旧页时照常发布，只修正读过、同空间且版本�
       assert.deepEqual(await corrections(), [{ ...task, feedback: 2 }]);
 
       correctionReview = true;
-      conflicts = [first.page_id];
+      conflicts = [first.page_id, settled];
       await runTaskBatch(f.db, {}, signal(), beforeScan);
       await runReviewBatch(f.db, {});
       const { draft } = await f.taskItem(task.id);
       assert.equal(draft.state, 'approved');
       assert.equal((await f.result('page/get', { id: outdated })).body, current);
-      // The correction reports the other page without queueing another correction.
-      assert.deepEqual((await reports()).map(({ page_id }) => page_id).sort(), [outdated, outdated, first.page_id].sort());
+      // The correction reports the other pages without queueing another correction.
+      assert.deepEqual((await reports()).map(({ page_id }) => page_id).sort(), [outdated, outdated, first.page_id, settled].sort());
       assert.equal((await corrections()).length, 1);
+
+      // The daily scan corrects a conflict once, unless a user confirmed the page. What that correction finds stays a report.
+      const { review } = await f.result('page/get', { id: settled });
+      await f.result('page/review/confirm', { id: settled, snapshot: review.snapshot });
+      const scan = (day: number) => scanConsolidation(f.db, {}, new Date(`2026-11-${day}T19:00:00Z`),
+        async () => assert.fail('Unexpected scan failure'), signal());
+      await scan(20);
+      const followup = (await corrections()).filter(({ id }) => id !== task.id);
+      assert.deepEqual(followup.map(({ page_ids, feedback }) => [page_ids, feedback]), [[[first.page_id], 1]]);
+      conflicts = [outdated];
+      current = 'The limit is 27.';
+      await runTaskBatch(f.db, {}, signal(), beforeScan);
+      await runReviewBatch(f.db, {});
+      assert.equal((await f.taskItem(followup[0].id)).draft.state, 'approved');
+      assert.equal((await reports()).filter(({ page_id }) => page_id === outdated).length, 3);
+      await scan(21);
+      assert.equal((await corrections()).length, 2);
     });
   }
 });

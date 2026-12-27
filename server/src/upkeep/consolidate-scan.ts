@@ -6,7 +6,7 @@ import type { Database, Kind } from '../shared/index.ts';
 import { loadEmbedding, shortBodyLimit } from '../ai/index.ts';
 import type { Context } from '../access/index.ts';
 import { submit } from '../intake/index.ts';
-import { enqueueOverviewRefresh, enqueueTask, logTaskError, maxConsolidatePages } from '../tasks/index.ts';
+import { correctionFeedbackLimit, enqueueOverviewRefresh, enqueueTask, logTaskError, maxConsolidatePages } from '../tasks/index.ts';
 import { bodyTask, draftOpen, isOverview, log, openDraftPages, staleDetail, taskOpen, unarrangedPage } from '../shared/index.ts';
 import { enqueueTagEvidence } from './tag-evidence.ts';
 
@@ -93,6 +93,24 @@ async function scanSpace(client: PoolClient, spaceId: string,
   return groupConsolidationCandidates(candidates, edges, pinned);
 }
 
+// Conflicts reported on the current revision that never got a correction: a correction found them, or the page was busy.
+// What a follow-up correction finds stays a report, so two pages cannot keep rewriting each other.
+async function findLeftoverConflicts(client: PoolClient, spaceIds: string[]) {
+  const { rows } = await client.query<{ id: string; rev: number; feedback_ids: string[] }>(`
+    select p.id, p.rev, (array_agg(f.id order by f.created_at, f.id))[1:${correctionFeedbackLimit}] as feedback_ids
+    from feedback f join page p on p.id = f.page_id and p.rev = f.rev
+    join draft d on f.session_key = 'draft:' || d.id
+    left join task source on source.id = d.task_id
+    where p.space_id = any($1::uuid[]) and p.status = 'active' and f.type = 'conflict'
+      and not coalesce(source.input @> '{"followup":true}', false)
+      and not exists (select from page_reviews r
+        where r.page_id = p.id and r.rev = p.rev and r.confirmed_at >= f.created_at)
+      and not exists (select from task t where t.kind = 'correct' and t.space_id = p.space_id
+        and t.page_ids = array[p.id] and t.page_revs = array[p.rev] and t.input @> '{"auto":true}')
+    group by p.id, p.rev order by p.id`, [spaceIds]);
+  return rows;
+}
+
 async function findOversized(client: PoolClient, spaceIds: string[]) {
   const { rows } = await client.query<{ id: string }>(`
     select p.id from page p where p.space_id = any($1::uuid[]) and p.status = 'active'
@@ -177,6 +195,12 @@ export async function scanConsolidation(db: Database, env: NodeJS.ProcessEnv, no
         const principalId = tenant.automation_user_id;
         const actor = { id: principalId, tenant_id: id, principal_type: 'user' as const, name: tenant.username };
         const rights = await access(client, actor);
+        for (const page of await findLeftoverConflicts(client, rights.write_space_ids)) {
+          await db.tx(tx => enqueueTask(tx, {
+            tenantId: id, principalId, kind: 'correct', pageIds: [page.id], expectedRev: page.rev,
+            input: { feedback_ids: page.feedback_ids, auto: true, followup: true }
+          }));
+        }
         // Changes one structure at a time: a page queued for a split is occupied when groups are formed.
         for (const page of await findStaleOverviews(client, rights.write_space_ids)) {
           await db.tx(tx => enqueueOverviewRefresh(tx, id, page.id));
