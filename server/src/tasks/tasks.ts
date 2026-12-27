@@ -19,7 +19,7 @@ type TaskState = z.infer<typeof taskState>;
 type TagEvidence = { feedback_ids: string[]; remove: string[]; add: string[] };
 type TagEvidenceCandidates = Record<'remove' | 'add', Map<string, string[]>>;
 export type OrganizeMode = 'group' | 'split' | 'refresh';
-type TaskInput = { instruction?: string; feedback_ids?: string[]; rerun?: boolean; auto?: true; evidence?: TagEvidence;
+type TaskInput = { instruction?: string; feedback_ids?: string[]; rerun?: boolean; auto?: true; followup?: true; evidence?: TagEvidence;
   mode?: OrganizeMode };
 type TaskResult = { no_change: true; reason: string } | { error: string } | { tags: string[] }
   | { duplicates: number };
@@ -31,7 +31,7 @@ export type Task = {
 
 const attemptLimit = 3;
 const lease = "interval '10 minutes'";
-const correctionFeedbackLimit = 10;
+export const correctionFeedbackLimit = 10;
 const tagEvidenceTermLimit = 20;
 
 export const maxConsolidatePages = 30;

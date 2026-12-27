@@ -356,8 +356,8 @@ async function applyDraft(client: PoolClient, draft: Draft): Promise<Applied> {
 }
 
 // A newly published draft outdates part of these pages. Report it on the revision the reviewer read and let
-// the usual feedback-driven correction fix them, at most once per page revision. A correction only reports:
-// if it could trigger another one, two pages might keep rewriting each other.
+// the usual feedback-driven correction fix them, at most once per page revision. A correction only reports,
+// and the daily scan decides whether to act on it: otherwise two pages might keep rewriting each other.
 async function reportConflicts(client: PoolClient, tenantId: string, draft: Draft, published: PageState,
   pages: NonNullable<Assessment['conflict_pages']>,
   { principal_type, principal_id, channel }: { principal_type: string; principal_id: string; channel: Channel }) {
