@@ -356,8 +356,8 @@ async function applyDraft(client: PoolClient, draft: Draft): Promise<Applied> {
 }
 
 // A newly published draft outdates part of these pages. Report it on the revision the reviewer read and let
-// the usual feedback-driven correction fix them, at most once per page revision. A correction only reports,
-// and the daily scan decides whether to act on it: otherwise two pages might keep rewriting each other.
+// the usual feedback-driven correction fix them, at most once per page revision. What a correction finds gets
+// a follow-up correction. What a follow-up finds stays a report, so two pages cannot keep rewriting each other.
 async function reportConflicts(client: PoolClient, tenantId: string, draft: Draft, published: PageState,
   pages: NonNullable<Assessment['conflict_pages']>,
   { principal_type, principal_id, channel }: { principal_type: string; principal_id: string; channel: Channel }) {
@@ -369,10 +369,14 @@ async function reportConflicts(client: PoolClient, tenantId: string, draft: Draf
     on conflict (page_id, dedup_key) do nothing returning id, page_id, rev`,
   [JSON.stringify(pages), principal_type, principal_id,
     `与新发布的 page:${published.id}（版本 ${published.rev}）冲突，请对照该页更正。`, channel, `draft:${draft.id}`]);
-  if (draft.task_id) return;
+  if (draft.task_id) {
+    const { rows: [source] } = await client.query<{ followup: boolean }>(`
+      select input @> '{"followup":true}' as followup from task where id = $1`, [draft.task_id]);
+    if (source.followup) return;
+  }
   for (const { id, page_id, rev } of rows) {
     await enqueueTask(client, { tenantId, kind: 'correct', pageIds: [page_id], expectedRev: rev,
-      input: { feedback_ids: [id], auto: true } });
+      input: { feedback_ids: [id], auto: true, ...(draft.task_id && { followup: true as const }) } });
   }
 }
 
