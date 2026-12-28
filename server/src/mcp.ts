@@ -83,7 +83,7 @@ export async function handleMcp(ctx: Context, req: FastifyRequest, reply: Fastif
     if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
   }
   const request = new Request(`${req.protocol}://${req.host}${req.url}`, { method: req.method, headers });
-  const handler = createMcpHandler(() => server, { legacy: 'reject' });
+  const handler = createMcpHandler(() => server, { legacy: 'stateless' });
   try {
     const response = await handler.fetch(request, { parsedBody: req.body });
     return await reply.send(response);
