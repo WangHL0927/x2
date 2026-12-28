@@ -655,6 +655,23 @@ test('revoking a listed user key prevents it from authenticating', async () => {
     401, 'invalid_api_key');
 });
 
+test('a client on the 2025 MCP protocol lists tools and reads the board', async () => {
+  const client = new Client({ name: 'legacy-test', version: '1.0.0' }, { versionNegotiation: { mode: 'legacy' } });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', address), {
+      requestInit: { headers: { Authorization: 'Bearer ' + agent } }
+    }));
+    assert.equal(client.getProtocolEra(), 'legacy');
+    assert.ok((await client.listTools()).tools.some(tool => tool.name === 'board'));
+    const reply = await client.callTool({ name: 'board', arguments: { op: 'list' } });
+    assert.equal(reply.isError, undefined, JSON.stringify(reply));
+    assert.ok(Array.isArray(reply.content) && reply.content[0].type === 'text');
+    assert.ok(Array.isArray(JSON.parse(reply.content[0].text).items));
+  } finally {
+    await client.close();
+  }
+});
+
 test('draft channel follows the transport used by the same user', async () => {
   const cookie = cookieFrom(await login());
   const fromConsole = result<DraftReceipt>(await browser('POST', '/v1/draft/submit', {

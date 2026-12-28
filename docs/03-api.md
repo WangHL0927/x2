@@ -693,7 +693,7 @@ REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且
 
 ## MCP
 
-通过 Streamable HTTP `POST /mcp` 调用 MCP，使用 Bearer key。服务只支持 `2026-07-28` 协议。`tools/list` 返回工具和入参 schema，`tools/call` 调用选定工具。请求头和结果解析见[调用示例](#调用示例)及[响应格式](#响应格式)。
+通过 Streamable HTTP `POST /mcp` 调用 MCP，使用 Bearer key。服务使用 `2026-07-28` 协议，也接受仍用 2025 版协议（`initialize` 握手）的客户端，例如 Claude 手机小组件。旧版请求无状态处理，响应为 SSE，不下发 instructions。`tools/list` 返回工具和入参 schema，`tools/call` 调用选定工具。请求头和结果解析见[调用示例](#调用示例)及[响应格式](#响应格式)。
 
 `server/discover` 从 `server/package.json` 读取服务版本，并下发以下固定 instructions。
 

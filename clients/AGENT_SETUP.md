@@ -35,7 +35,7 @@ url = "https://x2.example.com/mcp"
 bearer_token_env_var = "X2_API_KEY"
 ```
 
-在同一文件的 `[features]` 段设置 `mcp_2026_07_28 = true`，使用服务要求的 MCP 协议。[协议参考](../docs/03-api.md#mcp)
+在同一文件的 `[features]` 段设置 `mcp_2026_07_28 = true`，使用服务的 `2026-07-28` MCP 协议，才能收到使用说明。[协议参考](../docs/03-api.md#mcp)
 
 ### Cursor 桌面端
 
