@@ -2,18 +2,21 @@ import type { PoolClient } from 'pg';
 import type { Context } from '../access/index.ts';
 import { parse } from '../shared/index.ts';
 import { deleteCard, listCards, setCard } from './cards.ts';
-import { boardInput } from './inputs.ts';
+import { boardInput, boardListInput } from './inputs.ts';
 
 export { boardRoutes } from './routes.ts';
-export { boardInput } from './inputs.ts';
+export { boardInput, boardListInput } from './inputs.ts';
+
+export async function boardList(ctx: Context, raw: unknown) {
+  const { space } = parse(boardListInput, raw);
+  const { items } = await listCards(ctx, { space, status: 'active' });
+  return { items };
+}
 
 export async function board(ctx: Context, raw: unknown) {
   const input = parse(boardInput, raw);
   switch (input.op) {
-    case 'list': {
-      const { items } = await listCards(ctx, { space: input.space, status: 'active' });
-      return { items };
-    }
+    case 'list': return boardList(ctx, { space: input.space });
     case 'set': return setCard(ctx, input);
     case 'delete': return deleteCard(ctx, input);
   }

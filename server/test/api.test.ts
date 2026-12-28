@@ -452,7 +452,7 @@ test('the official MCP client receives unwrapped results and tool errors', async
     assert.equal(client.getProtocolEra(), 'modern');
     assert.equal(transport.sessionId, undefined);
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(tool => tool.name).sort(), ['board', 'feedback', 'intake_standard', 'query', 'read', 'submit']);
+    assert.deepEqual(tools.map(tool => tool.name).sort(), ['board', 'board_list', 'feedback', 'intake_standard', 'query', 'read', 'submit']);
     const intake = (await readFile(new URL('../prompts/intake.md', import.meta.url), 'utf8')).replace(/\r\n?/g, '\n').trim();
     assert.match(intake, /^## What belongs in memory$/m);
     assert.match(intake, /^## How to write the draft$/m);
@@ -655,15 +655,16 @@ test('revoking a listed user key prevents it from authenticating', async () => {
     401, 'invalid_api_key');
 });
 
-test('a client on the 2025 MCP protocol lists tools and reads the board', async () => {
+test('a client on the 2025 MCP protocol reads the board with the only tool marked read-only', async () => {
   const client = new Client({ name: 'legacy-test', version: '1.0.0' }, { versionNegotiation: { mode: 'legacy' } });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', address), {
       requestInit: { headers: { Authorization: 'Bearer ' + agent } }
     }));
     assert.equal(client.getProtocolEra(), 'legacy');
-    assert.ok((await client.listTools()).tools.some(tool => tool.name === 'board'));
-    const reply = await client.callTool({ name: 'board', arguments: { op: 'list' } });
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.filter(tool => tool.annotations?.readOnlyHint).map(tool => tool.name), ['board_list']);
+    const reply = await client.callTool({ name: 'board_list', arguments: {} });
     assert.equal(reply.isError, undefined, JSON.stringify(reply));
     assert.ok(Array.isArray(reply.content) && reply.content[0].type === 'text');
     assert.ok(Array.isArray(JSON.parse(reply.content[0].text).items));
