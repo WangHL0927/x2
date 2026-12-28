@@ -707,6 +707,7 @@ REST 和 MCP 回执同为 `{draft_id}`。同一主体用相同幂等键重试且
 | `intake_standard` | `{}`，返回 `{text}`，包含提交流程及当前入库标准 |
 | `feedback` | 与 REST 共用批量反馈形状 |
 | `board` | `{op: "list", space?}` 返回 `{items}`，列出可读的有效卡。 `{op: "set", ...}` 和 `{op: "delete", ...}` 与 [board REST](#公告牌) 共用参数与返回 |
+| `board_list` | `{space?}`，返回与 `board` 的 `list` 相同。带 `readOnlyHint` 标注，供只在后台运行只读工具的客户端使用，例如 Claude 手机小组件 |
 
 ## 错误码
 

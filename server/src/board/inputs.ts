@@ -34,8 +34,9 @@ const validateSet = (value: { ttl_hours?: number; expires_at?: string; type: str
 export const setInput = z.object(fields).superRefine(validateSet);
 export const deleteInput = z.object({ space, key });
 export const listInput = listPagination.extend({ space, status: z.enum(['active', 'ended']).default('active') });
+export const boardListInput = z.object({ space });
 export const boardInput = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('list'), space }),
+  z.object({ op: z.literal('list'), ...boardListInput.shape }),
   z.object({ op: z.literal('set'), ...fields }).superRefine(validateSet).meta({
     allOf: [
       { oneOf: [{ required: ['ttl_hours'] }, { required: ['expires_at'] }] },
