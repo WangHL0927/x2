@@ -93,7 +93,7 @@ async function scanSpace(client: PoolClient, spaceId: string,
   return groupConsolidationCandidates(candidates, edges, pinned);
 }
 
-// Conflicts reported on the current revision that never got a correction: a correction found them, or the page was busy.
+// Conflicts reported on the current revision that never got a correction because the page was busy.
 // What a follow-up correction finds stays a report, so two pages cannot keep rewriting each other.
 async function findLeftoverConflicts(client: PoolClient, spaceIds: string[]) {
   const { rows } = await client.query<{ id: string; rev: number; feedback_ids: string[] }>(`
